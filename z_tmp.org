@@ -2,3 +2,11 @@
 ```bat
 echo %date:~0,4%%date:~5,2%%date:~8,2%_|clip
 ```
+* serch
+[[https://ntrs.nasa.gov/search][NASA Technical Reports Server (NTRS)]]
+
+[[https://www.science.gov/][Science.gov: USA.gov for Science - Government Science Portal]]
+
+[[https://elib.dlr.de/][DLR electronic library]]
+
+[[https://repository.exst.jaxa.jp/dspace/][AIREXでは、NASA、国内外機関の宇宙航空関連の文献が同時に検索できます。]]
