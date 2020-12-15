@@ -1,3 +1,21 @@
+" pycharm
+```
+Navigate/Back
+Ctrl+Alt+left
+Button4 Click
+Ctrl+Button3 Click
+
+Navigate/Bookmarks/Toggle Bookmark
+F11
+Ctrl+Alt+space
+Navigate/Bookmarks/next Bookmark
+Ctrl+Alt+N
+Navigate/Bookmarks/previous Bookmark
+Ctrl+Alt+P
+Navigate/Refactor/Extract/Parameter
+Navigate/Refactor/Inline
+Other/Class Name Completion
+```
 * .xyzzy
 ```
 (setq *popup-filer-guide-text*
