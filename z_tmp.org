@@ -62,7 +62,33 @@ Other/Class Name Completion
 )
 (define-key filer-keymap #\C-c 'copy_path)
 ```
+* 例題
+[[https://www.t.u-tokyo.ac.jp/foe/topics/setnws_201906281249459745867077.html][東京大学工学部 | 【若手研究者紹介：023】航空宇宙工学専攻　ジェット推進学研究室　姫野武洋准教授]]
+** 参考文献
+(1)    Reynolds, W. C. and H. M. Statterlee, Liquid propellant behavior at low and zero g., The Dynamic Behavior of Liquids in Moving Containers, H. N. Abramson, (ed.), NASA SP-106 (1966), pp.387-449.
+[[https://ntrs.nasa.gov/api/citations/19670006555/downloads/19670006555.pdf][19670006555.pdf]]
 
+(2)    T. Himeno and T. Watanabe, Thermo-Fluid Management under Low-gravity Conditions : 2nd Report, Free-Surface Flows Driven by Surface Forces, Trans. JSME Ser.B, Vol.68, No.687(2003), pp.2400-2407 (in Japanese)
+[[https://www.jstage.jst.go.jp/article/kikaib1979/69/687/69_687_2400/_pdf/-char/ja][ja]]
+
+★(3)    T. Himeno, S. Nonaka, Y. Naruo, Y. Inatani and T. Watanabe,“Numerical Analysis of Sloshing and Wave Breaking in a Small Vessel by CIP-LSM” ,  JSME International Journal, Series B, Vol.47, No.4(2004), pp.709-715.
+[[https://www.jstage.jst.go.jp/article/jsmeb/47/4/47_4_709/_pdf][11b_05.dvi]]
+
+★(4)    T. Himeno, T. Watanabe and R. Imai, “Numerical Analysis of Free Surface Flows Driven by Interfacial Tension Effect”, Journal of the Japan Society of Microgravity Application, Vol.23, No.2(2006), pp.99-105.
+[[https://www.jstage.jst.go.jp/article/kikaib1979/76/765/76_KJ00006396117/_pdf/-char/ja][ja]]
+
+★(5)    T. Himeno, T. Watanabe, S.Nonaka, Y. Naruo,,Y.Inatani and H. Aoki, Numerical and Experimental Investigation on Sloshing in Rocket Tanks with Damping Devices, AIAA Paper 2007-5557(2007)
+...
+
+(6)    T. Himeno, D. Sugimori, K. Ishikawa, Y. Umemura, S. Uzawa, C. Inoue, T. Watanabe, S.Nonaka, Y. Naruo,,Y.Inatani, K. Kinefichi, R. Yamashiro, T. Morito and K. Okita, Heat Exchange and Pressure Drop Enhanced by Sloshing, AIAA Paper 2011-5682(2011)
+
+(7) Koshizuka, S., Tamako, H., and Oka, Y, Computational Fluid Dynamics J. Vol. 4, (1995), pp.29-46.
+
+★(8) Y.Umemura, T. Himeno and T. Watanabe, Numerical Simulation of Bubble Growth and Departure on Heat Transfer Surface, J. Jpn. Soc. Microgravity Appl. Vol. 29 No.1 (2012), pp.2-7 (in Japanese).
+...
+
+(9) K.Ishikawa, Y.Umemura, T. Himeno, T. Watanabe, N. Tani, H. Terashima and M. Koshi, Numerical Analysis on Unsteady Cavitation by Direct Interface Tracking Approach, Trans. JSASS Aerospace Tech. Japan, Vol. 11 (2013)
+[[https://www.jstage.jst.go.jp/article/tastj/12/ists29/12_Pa_63/_pdf/-char/en][a-42.indd]]
 
 * serch
 [[https://ntrs.nasa.gov/search][NASA Technical Reports Server (NTRS)]]
