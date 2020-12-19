@@ -1,5 +1,4 @@
-* excel
-* macro
+* excel macro
 ```vba
 Sub a_resize()
     ActiveChart.Legend.Select
