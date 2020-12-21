@@ -180,6 +180,8 @@ Other/Class Name Completion
 ```
 * 例題
 [[https://www.t.u-tokyo.ac.jp/foe/topics/setnws_201906281249459745867077.html][東京大学工学部 | 【若手研究者紹介：023】航空宇宙工学専攻　ジェット推進学研究室　姫野武洋准教授]]
+
+[[http://park.itc.u-tokyo.ac.jp/jetlab/themes/twophase.html][研究内容 - 渡辺・姫野研究室]]
 ** 参考文献
 (1)    Reynolds, W. C. and H. M. Statterlee, Liquid propellant behavior at low and zero g., The Dynamic Behavior of Liquids in Moving Containers, H. N. Abramson, (ed.), NASA SP-106 (1966), pp.387-449.
 [[https://ntrs.nasa.gov/api/citations/19670006555/downloads/19670006555.pdf][19670006555.pdf]]
