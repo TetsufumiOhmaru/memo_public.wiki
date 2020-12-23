@@ -1,0 +1,118 @@
+* pick
+```
+# -*- coding: utf-8 -*-
+from PIL import Image
+import matplotlib.pyplot as plt
+import numpy as np
+import warnings;warnings.filterwarnings('ignore')
+import re
+import os
+from glob import glob
+
+
+def main():
+    db = load_db()
+    file_list = glob("../02_org_denoisePng/fig/" + "*")
+    #file_list = glob("01_fig/" + "*")
+    for i, file in enumerate(file_list):
+        if os.path.basename(file) in db:
+            print(i, "have", os.path.basename(file))
+            continue
+        get_xy(file.replace("\\", "/"), i+1, len(file_list))
+
+
+def get_xy(filename, i, iall):
+    for i_try in range(0, 10):
+        # https://qiita.com/damyarou/items/1a054e42f6c7f1488b63
+        im = Image.open(filename)
+        w, h = im.size
+        im_list = np.asarray(im)
+
+        plt.imshow(im_list)
+        title = "{0}/{1}".format(i, iall)
+        plt.title(title)
+
+        #[matplotlib縺ｧ菴懈・縺励◆繝励Ο繝・ヨ繧偵″繧後＞縺ｫ繧ｫ繧ｹ繧ｿ繝槭う繧ｺ](https://future-chem.com/matplotlib-customize/)
+        nn = 1
+        a = plt.ginput(n=nn, timeout=99999)
+        if len(a) == 0:  # click the center button of mouses
+            plt.clf()
+            continue
+        x1, tmp_y1 = a[0]
+        if w - x1 < 10:
+            x1 = int((w - min(w, h))*0.5)
+            x2 = x1 + min(w, h)
+            y1 = int((h - min(w, h))*0.5)
+            y2 = y1 + min(w, h)
+            break
+        plt.plot(x1, tmp_y1, 'o', color='white', markersize=20, markeredgewidth=3, markeredgecolor='red', alpha=1, label='hoge')
+        plt.plot(min(x1+h, w-1), tmp_y1, 'o', color='white', markersize=3, markeredgewidth=2, markeredgecolor='red', alpha=1, label='hoge')
+        plt.title(title + ": 1")
+        a = plt.ginput(n=nn, timeout=99999)
+        if len(a) == 0:  # click the center button of mouses
+            a = [[min(x1+10, w-1), 0]]
+        tmp_x1, y1 = a[0]
+        if tmp_x1 - x1 < 10:
+            plt.clf()
+            continue
+        plt.plot(tmp_x1, y1, 'o', color='white', markersize=20, markeredgewidth=3, markeredgecolor='red', alpha=1, label='hoge')
+        plt.plot(min(x1+h-y1, w-1), tmp_y1, 'o', color='white', markersize=5, markeredgewidth=2, markeredgecolor='red', alpha=1, label='hoge')
+        plt.title(title + ": 2")
+        a = plt.ginput(n=nn, timeout=99999)
+        if len(a) == 0:  # click the center button of mouses
+            a = [[min(x1 + h - y1, w - 1), min(y1+10, h-1)]]
+        x2, tmp_y2 = a[0]
+        if x2 - x1 < 10:
+            plt.clf()
+            continue
+        plt.plot(x2, tmp_y2, 'o', color='white', markersize=20, markeredgewidth=3, markeredgecolor='red', alpha=1, label='hoge')
+        plt.plot(tmp_x1, min(y1+x2-x1, h-1), 'o', color='white', markersize=5, markeredgewidth=2, markeredgecolor='red', alpha=1, label='hoge')
+        plt.title(title + ": 3")
+        a = plt.ginput(n=nn, timeout=99999)
+        if len(a) == 0:  # click the center button of mouses
+            plt.clf()
+            a = [[tmp_x1, min(y1+x2-x1, h)]]
+        tmp_x2, y2 = a[0]
+        if tmp_x2 - x1 < 10:
+            plt.clf()
+            continue
+        plt.plot(tmp_x2, y2, 'o', color='white', markersize=20, markeredgewidth=3, markeredgecolor='red', alpha=1, label='hoge')
+        plt.title(title + ": 4")
+        break
+    if x2 < x1 or y2 < y1:
+        x1 = 0
+        x2 = w
+        y1 = 0
+        y2 = h
+    output =\
+    """crop("{filename}", {x1}, {y1}, {x2}, {y2})
+    """.format(filename=filename, x1=int(x1), y1=int(y1), x2=int(x2), y2=int(y2))
+
+    output_path = '03_crop_contents.txt'
+    with open(output_path, mode='a') as f:
+        f.write(output)
+
+    plt.close()
+
+
+def load_db():
+    db = {}
+    path = "03_crop_contents.txt"
+    if not os.path.exists(path):
+        return {}
+
+    with open(path, "r") as f:
+        line_list = f.readlines()
+
+    for line in line_list:
+        line = re.sub(".*crop\(\"", "", line)
+        line = re.sub("\".*", "", line)
+        line = re.sub("\\n", "", line)
+        db[os.path.basename(line)] = line
+
+    return db
+
+
+if __name__ == '__main__':
+    main()
+```
