@@ -135,48 +135,30 @@ Other/Class Name Completion
 
 * .xyzzy
 ```
-;;;;;;;;;;;;;;;;;;;
-(setq *popup-filer-guide-text*
-      (concat
-       "A:属性		B:ﾊﾞｲﾄｺﾝﾊﾟｲﾙ	C:ｺﾋﾟｰ		D:削除		E:解凍\n"
-       "F:検索		G:ﾌｧｲﾙ名検索	J:DIR移動	K:mkdir		L:ﾄﾞﾗｲﾌﾞ\n"
-       "M:移動		N:ﾌｧｲﾙ名	O:圧縮		P:DIR??		Q:終了\n"
-       "R:名前変更	S:DIR??		T:ｼｮｰﾄｶｯﾄ	U:DIRｻｲｽﾞ	V:ﾘｽﾄ\n"
-       "W:閲覧		X:実行		Y:ｼｮｰﾄｶｯﾄ	Z:ﾌﾟﾛﾊﾟﾃｨ\n"
-       "\n"
-       "*:load		.:ﾏｽｸ		/:ﾏｰｸ		<:先頭		>:末尾\n"
-       "@:別名ｺﾋﾟｰ	\:ﾙｰﾄ		=:比較		^:ｲｼﾞｪｸﾄ	]:送る\n"
-       "\n"
-       "C-h:上ﾃﾞｨﾚｸﾄﾘ	C-r:後isearch	C-s:前isearch	C-u:ﾃﾞｨﾚｸﾄﾘｻｲｽﾞ\n"
-       "C-1:ﾌｧｲﾙ広	C-2:ｻｲｽﾞ広	C-3:日時広	C-4:属性広\n"
-       "C-M-1:ﾌｧｲﾙ狭	C-M-2:ｻｲｽﾞ狭	C-M-3:日時狭	C-M-4:属性狭\n"
-       "\n"
-       "M-g:grep	M-r:gresreg	M-v:ﾘｰﾄﾞｵﾝﾘｰ\n"
-       "\n"
-       "F3:実行		F5:ﾏｰｸﾄｸﾞﾙ	F6:ｿｰﾄ		S-F10:ﾎﾟｯﾌﾟｱｯﾌﾟﾒﾆｭｰ\n"
-       "\n"
-       "TAB:移動	SPC:ﾏｰｸ\n"
-       "Home:ﾄｸﾞﾙ(ﾌｧｲﾙ)	S-Home:ｸﾘｱ	C-Home:ﾄｸﾞﾙ(含Dir)	S-C-Home:全ﾌｧｲﾙﾏｰｸ\n"
-       "End:ﾘﾛｰﾄﾞ\n"
-       "\n"
-       ))
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;[[https://nobu-k1983.hatenadiary.org/entry/20100826/1282826924][xyzzyのキーワード設定 - 四苦Hackな日々]]
+;テキストモード時の色設定
+(add-hook '*text-mode-hook*
+  (function (lambda () (setq abbrev-mode t)
+			  (setq highlight-keyword t))))
+;;テキストの色を変更する
+(defvar *text-mode-formats*
+  (compile-regexp-keyword-list
+   '(
+	 ("^[□■◇◆○●\.\-].*" t (:color 10 0 :bold :underline))
+	 ("^[@].*" t 6)
+	 ("^[\*].*" t 3)  ;以下のように書けばとりあえず設定は可能。
+	 )
+   )
+  ) ;
+(setq regexp-keyword-list *text-mode-formats*)   
+(add-hook 'text-mode-hook 'my-color-text-mode)
+(defun my-color-text-mode ()
+  (make-local-variable 'regexp-keyword-list)       
+  (setq regexp-keyword-list *text-mode-formats*)   
+  )
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defun explorer ()
-  (interactive)
-  (setq path (map-slash-to-backslash (filer-get-current-file)))
-  (setq dir (map-slash-to-backslash (directory-namestring path)))
-;  (message (concat "explorer " dir))
-  (copy-to-clipboard dir)
-  (call-process (concat "explorer " dir))
-)
-(define-key filer-keymap #\C-e 'explorer)
-(defun copy_path ()
-  (interactive)
-  (setq path (map-slash-to-backslash (filer-get-current-file)))
-  (setq dir (map-slash-to-backslash (directory-namestring path)))
-  (copy-to-clipboard dir)
-)
-(define-key filer-keymap #\C-c 'copy_path)
 ```
 * 例題
 [[https://www.t.u-tokyo.ac.jp/foe/topics/setnws_201906281249459745867077.html][東京大学工学部 | 【若手研究者紹介：023】航空宇宙工学専攻　ジェット推進学研究室　姫野武洋准教授]]
