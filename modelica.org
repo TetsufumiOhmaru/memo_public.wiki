@@ -1,0 +1,43 @@
+* priming
+```
+model calc
+//ref. https://www.ecosimpro.com/wp-content/uploads/2015/02/SP2014_2968541_Bombardieri.pdf
+
+//boundary between liquid and gas
+Real x "m";
+Real v "m/s";
+Real a "m/s2";
+Real Pg "Pa, gas pressure";
+
+//tank
+parameter Real Pt=20.31*1e5 "Pa, =20.31bar";
+
+//liquid
+parameter Real rho=1000 "kg/m3";
+
+//gas, PV^gamma = constant
+parameter Real gamma=1.3 "The polytropic index, ﾎｳ=1(isothermal) and ﾎｳ=1.4(adiabatic)";
+parameter Real Pg0=0.993*1e5 "Pa, =993mbar";
+
+//pipe
+parameter Real L0=1.023 "m";
+parameter Real Ld=2 "m";
+parameter Real D=0.02 "m, =20mm";
+parameter Real lambda=0.03;
+
+//pressure loss coefficient
+parameter Real Kinlet=1 "loss of inlet";
+parameter Real Kv=12.5 "loss of valve";
+
+initial equation
+x=0;
+v=0;
+
+equation
+Pg/Pg0=(Ld/(Ld-x))^gamma "P/P0=(V0/V)^gamma";
+rho*(L0+x)*a=(Pt-Pg)-1/2*rho*abs(v)*v*((L0+x)/D*lambda+1+Kv+Kinlet);
+v = der(x);
+a = der(v);
+
+end calc;
+```
