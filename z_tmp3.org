@@ -1,4 +1,9 @@
 ```
+HKEY_LOCAL_MACHINE
+SOFTWARE
+Classes
+```
+```
 # -*- coding: utf-8 -*-
 from pynput import mouse
 from pynput.keyboard import Key
