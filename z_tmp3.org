@@ -3,139 +3,143 @@ HKEY_LOCAL_MACHINE
 SOFTWARE
 Classes
 ```
+
+* mon3 and mmh
 ```
+!prob case=rcs rkt fz
+problem
+ rocket frozen
+ p(bar)=10
+ o/f=1
+ subar=10
+ supar=100
+reac
+ oxid N2O4(L) wt= 97.0 t,k= 298.15
+ oxid NO wt= 3.0 t,k= 298.15
+ fuel CH6N2(L) wt= 100.0 t,k= 298.15
+ !output massf
+ output molef
+ !output short
+ !plot p t mw gam
+end
+```
+
+* get viscosity
+```
+prob tp fz p(bar)=1 t(k) = 300,1000,3000
+reactant
+ name H wt= 100.0
+only H
+output trans
+output massf
+output short
+plot p t mw gam visc
+end
+```
+
+* download
+[[http://akrmys.com/public/cea/cea_install_cmd.html.ja][Using CEA from Command Prompt]]
+
+* cea.py
+```python
 # -*- coding: utf-8 -*-
-from pynput import mouse
-from pynput.keyboard import Key
-from pynput.keyboard import Controller as keyController
-from pynput.mouse import Button
-from pynput.mouse import Controller as mouseController
-import threading
-import threading
+import sys
+# imp.reload(sys)
+# デフォルトの文字コードを変更する．
+# sys.setdefaultencoding('utf-8')
+import os
+import platform
+import subprocess
+import matplotlib.pyplot as plt
+import numpy as np
+from scipy import optimize as opt
+import csv
+#import requests
+#from bs4 import BeautifulSoup
+import math
+import datetime
+import shutil
+import glob
 
-keyController = keyController()
-mouseController = mouseController()
+# 環境によって都度変更のこと
+if 'Windows' == platform.system():
+    cmd = 'FCEA2.exe'
+if 'Linux' == platform.system():
+    cmd = './cea.out'
 
-gListener = None
-gFlag = False
 def main():
-    global gListener
-    #[[Python]pynputでマウスのクリックイベントを取得して処理する | pixelbeat sandbox](http://pixelbeat.jp/get-mouse-click-events-with-pynput/)
-    #[Handling the keyController ? pynput 1.1.2 documentation](https://pythonhosted.org/pynput/keyController.html)
-    #[Handling the keyController ? pynput 1.7.1 documentation](https://pynput.readthedocs.io/en/latest/keyController.html)
-    #[Pythonで並列化を学んでみる(マルチスレッド偏) - Qiita](https://qiita.com/__init__/items/74b36eba31ccbc0364ed)
-    with mouse.Listener(
-            on_click=on_click,
-            on_scroll=on_scroll) as gListener:
-        gListener.join()
+    Pc_MPa = 0.4
+    To_K = 90.170
+    Tf_K = 300
 
-def on_click(x, y, button, pressed):
-    global gFlag
-    if gFlag:
-        return
-
-    if not pressed:
-        if button == mouse.Button.middle:
-            print("Middle")
-            thread = threading.Thread(target=on_click_middle_thread())
-            thread.start()
-            return
-        if button == mouse.Button.left:
-            print("Left")
-            thread = threading.Thread(target=on_click_left_thread())
-            thread.start()
-            return
-        if button == mouse.Button.right:
-            print("Right")
-            thread = threading.Thread(target=on_click_right_thread())
-            thread.start()
-            return
+    of_list = np.arange(1, 41.0, 2)
+    of_list = np.append(of_list, 100)
+    of_list = np.append(of_list, 200)
+    of_list = np.append(of_list, 300)
+    of_list = np.append(of_list, 400)
+    of_list = np.append(of_list, 500)
+    results_list = []
+    for of in of_list:
+        #print("---",of)
+        t, gamma, c_star, mw = call_CEA(of, Pc_MPa, To_K, Tf_K)
+        print(of, t, gamma, c_star, mw)
+        results_list.append([of, t, gamma, c_star, mw])
+    np.savetxt("results.txt", np.array(results_list), fmt="%.3f", delimiter="\t", header='\t'.join(['of', 'T[K]', 'gamma', 'c_star', 'mw']), comments='#')
+    return
 
 
-def on_scroll(x, y, dx, dy):
-    if dy < 0:
-        print("down")
-        thread = threading.Thread(target=on_click_middle_thread())
-        thread.start()
-        return
+def call_CEA(OF, Pc, To, Tf) -> list:
+    file_name = b'ceatemp'  # 一時的に作られるファイル
+    # ---- .inpファイル作り ----
+    input_file = file_name + b'.inp'
+    isLiquid = ""
+    if To == 90.170:
+        isLiquid = "(L)"
+    else:
+        isLiquid = ""
 
-    print("up")
-    thread = threading.Thread(target=on_scroll_thread)
-    thread.start()
+    string = """prob hp p(bar)=%.8f
+    o/f=%.8f
+    reac
+     oxid O2%s wt= 100.0 t,k= %.8f
+     fuel H2 wt= 100.0 t,k= %.8f
+    output massf
+    output short
+     plot p t mw gam
+    end
+    """ % (Pc*10, max(OF, 1e-8), isLiquid, To, Tf)
+    # 1 MPa = 10 bar
 
+    with open(file_name + b'.inp', 'w') as f:  # 書き込みモードで開く
+        f.write(string)  # 引数の文字列をファイルに書き込む
+    if 'Linux' == platform.system():
+        cmd2 = "chmod +x cea.out;" + cmd
+    else:
+        cmd2 = cmd
+    # CEA実行ファイルへのパスを示す文字列cmdは冒頭のimport後に定義している
+    p = subprocess.Popen(
+        cmd2, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    # さっき作った.inp ファイルの，".inp"を除いたファイル名をCEAの標準入力に渡す
+    if 'Windows' == platform.system():
+        p.communicate(file_name + b'\n')  # Win環境ではコマンド末尾に?nを付けないとバグる
+    if 'Linux' == platform.system():
+        p.communicate(file_name + b'\n')
 
-def on_click_middle_thread():
-    global gFlag
-    if gFlag:
-        return
-    gFlag = True
-    gListener.stop()
-    gFlag = False
+    # ---- .pltファイル読み取り ----
+    output_file = file_name.decode() + '.plt'
+    data = np.loadtxt(output_file)
+    p, t, mw, gamma = data[0], data[1], data[2], data[3]
+    c_star = (8.31 / (mw/1000.0) * t / gamma * ((gamma+1.0)/2.0) ** ((gamma+1.0)/(gamma-1.0)))**0.5
 
+    # ファイル削除
+    #os.remove(input_file)
+    #os.remove(output_file)
+    #os.remove(output_file.replace("plt","out"))
 
-def on_click_left_thread():
-    global gFlag
-    if gFlag:
-        return
-    gFlag = True
-    mouseController.press(Button.left)
-    mouseController.release(Button.left)
-    keyController.press(Key.shift)
-    keyController.press(Key.tab)
-    keyController.release(Key.tab)
-    keyController.press(Key.tab)
-    keyController.release(Key.tab)
-    keyController.release(Key.shift)
-    keyController.press(Key.enter)
-    keyController.release(Key.enter)
-
-    keyController.press(Key.left)
-    keyController.release(Key.left)
-
-    keyController.press(Key.enter)
-    keyController.release(Key.enter)
-    time.sleep(0.3)
-    gFlag = False
-
-import time
-def on_click_right_thread():
-    global gFlag
-    if gFlag:
-        return
-    gFlag = True
-    #mouseController.press(Button.left)
-    #mouseController.release(Button.left)
-    time.sleep(0.7)
-    keyController.press(Key.esc)
-    keyController.release(Key.esc)
-
-    keyController.press(Key.shift)
-    keyController.press(Key.tab)
-    keyController.release(Key.tab)
-    keyController.press(Key.tab)
-    keyController.release(Key.tab)
-    keyController.release(Key.shift)
-    keyController.press(Key.enter)
-    keyController.release(Key.enter)
-
-    keyController.press(Key.right)
-    keyController.release(Key.right)
-
-    keyController.press(Key.enter)
-    keyController.release(Key.enter)
-    time.sleep(0.3)
-    gFlag = False
-
-
-def on_scroll_thread():
-    global gFlag
-    if gFlag:
-        return
-    gFlag = True
-    mouseController.press(Button.left)
-    mouseController.release(Button.left)
-    time.sleep(0.3)
-    gFlag = False
+    # change current dir
+    #os.chdir('../')
+    #return [t, gamma, c_star]
+    return [t, gamma, c_star, mw]
 
 
 if __name__ == '__main__':
