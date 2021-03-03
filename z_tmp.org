@@ -1,200 +1,122 @@
-* excel macro
-```vba
-Sub a_resize()
-    ActiveChart.Legend.Select
-    Selection.Left = 0
-    Selection.Width = 315
-    Selection.Height = 36.554
-    Selection.Top = 291.176
-End Sub
-
-Sub m01_size()
-'
-' Macro1 Macro
-'
-
-'glaph size
-    m_length = 300 'hoge
-    'size
-    ActiveSheet.Shapes(ActiveChart.Parent.Name).Height = m_length
-    ActiveSheet.Shapes(ActiveChart.Parent.Name).Width = m_length * 1.1618
-    
-    ActiveChart.PlotArea.Select
-    Selection.Top = 0
-    Selection.Left = 0
-    Selection.Height = m_length * 0.8
-    Selection.Width = m_length * 1.1618 * 0.8
-    Selection.Left = m_length * 1.1618 * 0.29
-    ActiveSheet.ChartObjects(ActiveChart.Parent.Name).Activate
-
-'axis
-    m_split = 5 'hoge
-    'x
-    ActiveChart.Axes(xlCategory).Select
-    m_start = Selection.MinimumScale
-    m_end = Selection.MaximumScale
-    Selection.MajorUnit = (m_end - m_start) / m_split
-    m_del = Selection.MajorUnit
-    Selection.MinorUnit = m_del / m_split
-    Selection.HasMinorGridlines = True
-    Selection.MinorTickMark = xlInside
-    'y
-    ActiveChart.Axes(xlValue).Select
-    m_start = Selection.MinimumScale
-    m_end = Selection.MaximumScale
-    Selection.MajorUnit = (m_end - m_start) / m_split
-    m_del = Selection.MajorUnit
-    Selection.MinorUnit = m_del / m_split
-    Selection.HasMinorGridlines = True
-    Selection.MinorTickMark = xlInside
-
-'axis title
-'    ActiveChart.SetElement (msoElementPrimaryCategoryAxisTitleAdjacentToAxis)
-'    ActiveChart.SetElement (msoElementPrimaryValueAxisTitleAdjacentToAxis)
-    ActiveChart.Axes(xlValue).HasTitle = True
-    ActiveChart.Axes(xlCategory).HasTitle = True
-    
-End Sub
-
-Sub a_getSizePositionInMoreDetail()
-'http://d.hatena.ne.jp/torasenriwohashiru/20101216/1292425876
-    Dim i As Integer
-    For i = 1 To ActiveWindow.Selection.ShapeRange.Count
-        Open ActiveWorkbook.Path & "\\TmpForMacro" & i & ".txt" For Output As #1
-        Print #1, "height:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).Height
-        Print #1, "width:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).Width
-        Print #1, "top:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).Top
-        Print #1, "left:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).Left
-    
-        Print #1, "CropWidth:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureWidth
-        Print #1, "CropHeight:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureHeight
-        Print #1, "CropOffsetX:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureOffsetX
-        Print #1, "CropOffsetY:" & vbCrLf & ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureOffsetY
-        Close #1
-    Next
-End Sub
-Sub a_setSizePositionInMoreDetail()
-    Dim strText As String  '読み込んだ内容を格納します。
-    Dim i As Integer
-    For i = 1 To ActiveWindow.Selection.ShapeRange.Count
-        Open ActiveWorkbook.Path & "\\TmpForMacro" & i & ".txt" For Input As #1
-        'ファイルのEOF(End of File)まで読み込みます。
-        'Do Until EOF(1)
-        '改行までを1行のデータとして読み込みます。
-        ActiveWindow.Selection.ShapeRange(i).LockAspectRatio = msoFalse
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).Height = strText
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).Width = strText
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).Top = strText
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).Left = strText
-         
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureWidth = strText
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureHeight = strText
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureOffsetX = strText
-        Line Input #1, strText
-        Line Input #1, strText
-        ActiveWindow.Selection.ShapeRange(i).PictureFormat.Crop.PictureOffsetY = strText
-        
-        ActiveWindow.Selection.ShapeRange(i).LockAspectRatio = msoTrue
-        'Loop
-        Close #1
-    Next
-End Sub
+* memo
 ```
-* pycharm
+* openFOAM
+
+** step1
+download
+OpenFOAMR Installation on Windows 10
+https://www.openfoam.com/download/install-windows-10.php
+old[[https://www.openfoam.com/download/release-history.php][Release History]]
+
+** step2
+H:\cfd
+sudo tar -xvzf  OpenFOAM-v2012-windows10.tgz -C /opt/
+sudo chown -R $USER /opt/OpenFOAM
+sudo apt install bison flex m4
+echo "source /opt/OpenFOAM/OpenFOAM-v2012/etc/bashrc" >> ~/.bashrc
+source $HOME/.bashrc
+
+** test1 cavity
+mkdir -p ./work/tutorial
+cd ./work/tutorial
+cp -ar $FOAM_TUTORIALS/incompressible/icoFoam/cavity/cavity .
+cd cavity
+- 計算メッシュ作成
+blockMesh
+- 計算実行
+icoFoam
+touch cavity.foam
+
+** test2 sloshing
+*** Breaking of a dam
+https://www.openfoam.com/documentation/tutorial-guide/tutorialse8.php#x14-680004.1
+
+cd ./work/tutorial
+cp -ar $FOAM_TUTORIALS/multiphase/interFoam/laminar .
+cd laminar/damBreak/damBreak
+blockMesh
+cp -r 0.orig 0
+setFields
+touch damBreak.foam
+interFoam | tee log
+*** fine (parallel動かなあったからシングル実行)
+cd ../
+mkdir damBreakFine
+cp -r damBreak/0 damBreakFine
+cp -r damBreak/system damBreakFine
+cp -r damBreak/constant damBreakFine
+cd damBreakFine
+cd system
+edit blockMeshDict as following
+    blocks
+    (
+        hex (0 1 5 4 12 13 17 16) (46 10 1) simpleGrading (1 1 1)
+        hex (2 3 7 6 14 15 19 18) (40 10 1) simpleGrading (1 1 1)
+        hex (4 5 9 8 16 17 21 20) (46 76 1) simpleGrading (1 2 1)
+        hex (5 6 10 9 17 18 22 21) (4 76 1) simpleGrading (1 2 1)
+        hex (6 7 11 10 18 19 23 22) (40 76 1) simpleGrading (1 2 1)
+    );
+cp -r 0/alpha.water.org 0/alpha.water
+cp $FOAM_TUTORIALS/multiphase/interFoam/laminar/damBreak/damBreak/0.orig/alpha.water 0/.
+#cp -r $FOAM_TUTORIALS/multiphase/interFoam/laminar/damBreak/damBreak/* .
+#mv 0.orig 0
+blockMesh
+setFields
+touch damBreak.foam
+#mpirun -np 4 interFoam -parallel > log &
+#vi /mnt/h/cfd/work/tutorial/laminar/damBreak/damBreakFine/system/decomposeParDict
+#numberOfSubdomains 4->2
+#n (2 2 1)->(2 1 1)
+#mpirun -np 2 interFoam -parallel > log &
+#echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
+(org: echo 1 | sudo tee /proc/sys/kernel/yama/ptrace_scope)
+interFoam | tee log
+*** sloshingCylinder
+https://www.youtube.com/watch?v=B6ruOYWpPdI&ab_channel=AsmaaHadane
+mkdir -p constant/triSurface
+cp -f $FOAM_TUTORIALS/resources/geometry/sloshingCylinder.obj.gz constant/triSurface/
+blockMesh
+snappyHexMesh -overwrite
+setFields
+touch case.foam
+interFoam | tee log
+*** interIsoFoam(damBreak) (noUSE level set,S-CLSVOF)
+blockMesh
+setFields
+touch case.foam
+interIsoFoam | tee log
+*** isoFoam(AMR, damBreakWithObstacle)
+blockMesh
+setFields
+touch case.foam
+interIsoFoam | tee log
+
+*** mod code
+http://www.opencae.or.jp/wp-content/uploads/2015/06/C-_%E7%AC%AC4%E5%9B%9E%E6%8F%90%E5%87%BA%E7%94%A8.pdf
+https://www.cfd-online.com/Forums/openfoam-programming-development/165154-error-about-correctphi-during-compilation.html
+
+*** gravity change
+https://www.cfd-online.com/Forums/openfoam-programming-development/71740-variation-gravity-time-2.html
+[[https://slidesplayer.net/slide/11202713/][第５回OpenFOAM勉強会 for beginner - ppt download]]
+
+*** DEXCS(openFoam GUI) for CAD
+[[https://www.slideshare.net/maeeam2/helyx-os-dexcs2020?next_slideshow=1][Helyx os dexcs2020]]
+treeFoam,HELYX
+
+*** force (integrate P)
+
+
+** ref
+[[https://www.slideshare.net/takuyayamamoto1800/openfoam-35433342][OpenFOAMの混相流用改造solver(S-CLSVOF法)の設定・使い方]]
+[[http://www.opencae.or.jp/wp-content/uploads/2015/06/20090513_jeong_BasicCFD.pdf][Microsoft PowerPoint - presentation(2009.5.13).ppt]]
+[[https://www.xsim.info/articles/OpenFOAM/Tutorials.html#multiphase][OpenFOAM 付属チュートリアル一覧 - XSim]]
+(isoFoamで十分だからいらなくなった
+[[http://www.tfd.chalmers.se/~hani/kurser/OS_CFD_2015/SankarMenon/Report_SankarMenon.pdf][Report_SankarMenon.pdf]]
+[[https://bitbucket.org/nunuma/public/src/master/OpenFOAM/solvers/2.2/][nunuma / public / OpenFOAM / solvers / 2.2 ? Bitbucket]]
+)
+
+* paraview
+https://www.paraview.org/download/
+[[https://www.softflow.jp/tech-forum/ikinari-openfoam-3/][いきなりOprnFOAM (3) | 株式会社ソフトフロー]]
+初期条件が見れないときは、SkipZeroTimeをOFFする。まだ見れなかったら、CaseTypeを変えてApplyし戻してApply
 ```
-Navigate/Back
-Ctrl+Alt+left
-Button4 Click
-Ctrl+Button3 Click
-
-Navigate/Bookmarks/Toggle Bookmark
-F11
-Ctrl+Alt+space
-Navigate/Bookmarks/next Bookmark
-Ctrl+Alt+N
-Navigate/Bookmarks/previous Bookmark
-Ctrl+Alt+P
-Navigate/Refactor/Extract/Parameter
-Navigate/Refactor/Inline
-Other/Class Name Completion
-```
-
-* .xyzzy
-```
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;[[https://nobu-k1983.hatenadiary.org/entry/20100826/1282826924][xyzzyのキーワード設定 - 四苦Hackな日々]]
-;テキストモード時の色設定
-(add-hook '*text-mode-hook*
-  (function (lambda () (setq abbrev-mode t)
-			  (setq highlight-keyword t))))
-;;テキストの色を変更する
-(defvar *text-mode-formats*
-  (compile-regexp-keyword-list
-   '(
-	 ("^[□■◇◆○●\.\-].*" t (:color 10 0 :bold :underline))
-	 ("^[@].*" t 6)
-	 ("^[\*].*" t 3)  ;以下のように書けばとりあえず設定は可能。
-	 )
-   )
-  ) ;
-(setq regexp-keyword-list *text-mode-formats*)   
-(add-hook 'text-mode-hook 'my-color-text-mode)
-(defun my-color-text-mode ()
-  (make-local-variable 'regexp-keyword-list)       
-  (setq regexp-keyword-list *text-mode-formats*)   
-  )
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-```
-* 例題
-[[https://www.t.u-tokyo.ac.jp/foe/topics/setnws_201906281249459745867077.html][東京大学工学部 | 【若手研究者紹介：023】航空宇宙工学専攻　ジェット推進学研究室　姫野武洋准教授]]
-
-[[http://park.itc.u-tokyo.ac.jp/jetlab/themes/twophase.html][研究内容 - 渡辺・姫野研究室]]
-** 参考文献
-(1)    Reynolds, W. C. and H. M. Statterlee, Liquid propellant behavior at low and zero g., The Dynamic Behavior of Liquids in Moving Containers, H. N. Abramson, (ed.), NASA SP-106 (1966), pp.387-449.
-[[https://ntrs.nasa.gov/api/citations/19670006555/downloads/19670006555.pdf][19670006555.pdf]]
-
-(2)    T. Himeno and T. Watanabe, Thermo-Fluid Management under Low-gravity Conditions : 2nd Report, Free-Surface Flows Driven by Surface Forces, Trans. JSME Ser.B, Vol.68, No.687(2003), pp.2400-2407 (in Japanese)
-[[https://www.jstage.jst.go.jp/article/kikaib1979/69/687/69_687_2400/_pdf/-char/ja][ja]]
-
-★(3)    T. Himeno, S. Nonaka, Y. Naruo, Y. Inatani and T. Watanabe,“Numerical Analysis of Sloshing and Wave Breaking in a Small Vessel by CIP-LSM” ,  JSME International Journal, Series B, Vol.47, No.4(2004), pp.709-715.
-[[https://www.jstage.jst.go.jp/article/jsmeb/47/4/47_4_709/_pdf][11b_05.dvi]]
-
-★(4)    T. Himeno, T. Watanabe and R. Imai, “Numerical Analysis of Free Surface Flows Driven by Interfacial Tension Effect”, Journal of the Japan Society of Microgravity Application, Vol.23, No.2(2006), pp.99-105.
-[[https://www.jstage.jst.go.jp/article/kikaib1979/76/765/76_KJ00006396117/_pdf/-char/ja][ja]]
-
-★(5)    T. Himeno, T. Watanabe, S.Nonaka, Y. Naruo,,Y.Inatani and H. Aoki, Numerical and Experimental Investigation on Sloshing in Rocket Tanks with Damping Devices, AIAA Paper 2007-5557(2007)
-...
-
-(6)    T. Himeno, D. Sugimori, K. Ishikawa, Y. Umemura, S. Uzawa, C. Inoue, T. Watanabe, S.Nonaka, Y. Naruo,,Y.Inatani, K. Kinefichi, R. Yamashiro, T. Morito and K. Okita, Heat Exchange and Pressure Drop Enhanced by Sloshing, AIAA Paper 2011-5682(2011)
-
-(7) Koshizuka, S., Tamako, H., and Oka, Y, Computational Fluid Dynamics J. Vol. 4, (1995), pp.29-46.
-
-★(8) Y.Umemura, T. Himeno and T. Watanabe, Numerical Simulation of Bubble Growth and Departure on Heat Transfer Surface, J. Jpn. Soc. Microgravity Appl. Vol. 29 No.1 (2012), pp.2-7 (in Japanese).
-...
-
-(9) K.Ishikawa, Y.Umemura, T. Himeno, T. Watanabe, N. Tani, H. Terashima and M. Koshi, Numerical Analysis on Unsteady Cavitation by Direct Interface Tracking Approach, Trans. JSASS Aerospace Tech. Japan, Vol. 11 (2013)
-[[https://www.jstage.jst.go.jp/article/tastj/12/ists29/12_Pa_63/_pdf/-char/en][a-42.indd]]
-
-* serch
-[[https://ntrs.nasa.gov/search][NASA Technical Reports Server (NTRS)]]
-
-[[https://www.science.gov/][Science.gov: USA.gov for Science - Government Science Portal]]
-
-[[https://elib.dlr.de/][DLR electronic library]]
-
-[[https://repository.exst.jaxa.jp/dspace/][AIREXでは、NASA、国内外機関の宇宙航空関連の文献が同時に検索できます。]]
