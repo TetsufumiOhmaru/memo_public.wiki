@@ -1,10 +1,68 @@
-* ff
+* myGravity_ref/cccp.sh
 ```
-#$exec -i hoge.mp4 -vcodec libx264 -pix_fmt yuv420p -crf 34 -b:a 128k -ac 2 -acodec libfdk_aac hoge2.mp4
-#$exec -i hoge.mp4 -vcodec libx264 -pix_fmt yuv420p -crf 34 -b:a 128k -ac 2 hoge2.mp4
-#$exec -i hoge.mp4 -vcodec libx264 -pix_fmt yuv420p -crf 34 -b:a 96k -ac 1 -acodec libfdk_aac hoge2.mp4 
-#$exec -i hoge.mp4 -vcodec copy -b:a 128k -ac 2 hoge_128_2.mp4
-#$exec -i hoge.mp4 -vcodec copy -b:a 128k -ac 1 hoge_128_1.mp4
-#$exec -i hoge.mp4 -vcodec copy -b:a 36k -ac 2 hoge_36_2.mp4
+cp /opt/OpenFOAM/OpenFOAM-v2012/applications/solvers/incompressible/shallowWaterFoam/readGravitationalAcceleration.H .
+#cp /opt/OpenFOAM/OpenFOAM-v2012/src/finiteVolume/cfdTools/general/include/readGravitationalAcceleration.H .
+#cp /opt/OpenFOAM/OpenFOAM-v2012/src/finiteVolume/lnInclude/readGravitationalAcceleration.H .
+cp ../createFields.H .
+```
 
+
+* myInterFoam.C
+```c++
+        Info<< "Time = " << runTime.timeName() << nl << endl;
+
+        //hoge
+        // --- add by Giro start --- 
+        // surfaceScalarField ghf("gh", g & mesh.Cf());
+        // surfaceScalarField ghf is constructed in createFields.H 
+        // According to the Programmer's Guide, 
+        // mesh.Cf() is the cartesian coordinates of the face centres (Table 2.1, Sect. 2.3.2), 
+        // and "&" is the inner product ("dot-product") operator (Table 1.2, Sect. 1.4.1). 
+        //Info<< "hoge1 Time = " << runTime.timeOutputValue() << " ghf = " << ghf << endl; 
+        //Info<< "hoge1 Time = " << runTime.timeOutputValue() << " gh = " << gh << endl; 
+        g.value()=vector(0., 10., 0.);
+        Info<< "hoge2 Time = " << runTime.timeName() << "g.value() = " << g.value() << endl; 
+        gh=g & mesh.C();
+        ghf=g & mesh.Cf();
+   //  << endl;      
+        // 
+        // --- add by Giro end --- 
 ```
+* myReadGravitationalAcceleration.H
+```c++
+Info<< "\nReading gravitationalProperties" << endl;
+
+IOdictionary gravitationalProperties
+(
+    IOobject
+    (
+        "gravitationalProperties",
+        runTime.constant(),
+        mesh,
+        IOobject::NO_READ,//IOobject::MUST_READ_IF_MODIFIED,
+        IOobject::NO_WRITE
+    )
+);
+dimensionedVector g("g", dimensionSet(0, 1, -2, 0, 0), vector::zero);
+/*
+const dimensionedVector g("g", dimAcceleration, gravitationalProperties);
+const bool rotating(gravitationalProperties.get<bool>("rotating"));
+const dimensionedVector Omega =
+(
+    rotating
+  ? dimensionedVector("Omega", dimless/dimTime, gravitationalProperties)
+  : dimensionedVector("Omega", dimless/dimTime, Zero)
+);
+const dimensionedScalar magg = mag(g);
+const dimensionedVector gHat = g/magg;
+*/
+```
+* z.sh
+```bash
+#!/bin/bash
+rm lllog.txt
+source /opt/OpenFOAM/OpenFOAM-v2012/etc/bashrc
+wclean
+wmake|& tee lllog.txt
+```
+
