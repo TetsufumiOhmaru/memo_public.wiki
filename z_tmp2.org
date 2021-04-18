@@ -1,3 +1,16 @@
+* memo
+Modern browsers: [[https://mozilla.github.io/pdf.js/web/viewer.html]]
+
+Older browsers: [[https://mozilla.github.io/pdf.js/es5/web/viewer.html]](android kiwi browser ok?)
+
+Yandexブラウザの場合は、(android OK)
+[[https://mozilla.github.io/pdf.js/web/viewer.html]]
+で、pdfを開きmouse dictionaryが使用可能でございます。
+
+β版として、タブレット対応試作版を公開したので、お試しください。
+[[https://chrome.google.com/webstore/detail/mouse-dictionarybeta/ehebancbhejilcmjkoaiphmponbmgbeb]]
+
+
 * myGravity_ref/cccp.sh
 ```
 cp /opt/OpenFOAM/OpenFOAM-v2012/applications/solvers/incompressible/shallowWaterFoam/readGravitationalAcceleration.H .
