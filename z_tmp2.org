@@ -1,3 +1,10 @@
+* ポップアップ辞書
+[[https://qiita.com/wtetsu/items/c43232c6c44918e977c9][Chrome拡張の高速な英語辞書ツールをつくりました(Mouse Dictionary) - Qiita]]
+
+PDF.js viewer
+
+chrome-extension://dnclbikcihnpjohihfcmmldgkjnebgnj/options/pdf/web/viewer.html
+
 * memo
 Modern browsers: [[https://mozilla.github.io/pdf.js/web/viewer.html]]
 
