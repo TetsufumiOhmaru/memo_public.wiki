@@ -1,3 +1,123 @@
 * Development of a MATLAB® Plume Impingement Tool for Fast System Analysis
 
 [[https://www.eucass.eu/doi/EUCASS2019-0661.pdf][EUCASS2019-0661.pdf]]
+
+* constant/polyMesh interpolate plume surface
+** z_getPointsFromPolyMesh.py
+```
+# -*- coding: utf-8 -*-
+
+def main():
+    xyz_list =getPointList("points")
+    #print(xyz_list)
+
+    face_list = getFaceList("faces")
+    #print(face_list)
+
+    saveBoundaryCenterPointList(nFaces=5, startFace=1, xyz_list=xyz_list, face_list=face_list, filename="z_centerXYZ.txt")
+
+import pandas as pd
+def saveBoundaryCenterPointList(nFaces, startFace, xyz_list, face_list, filename):
+    center_xyz_list = []
+    for i in range(startFace, startFace+nFaces, 1):
+        counter, x, y, z = 0, 0.0, 0.0, 0.0
+        for face_id in face_list[i]:
+            counter = counter + 1
+            x = x + xyz_list[face_id][0]
+            y = y + xyz_list[face_id][1]
+            z = z + xyz_list[face_id][2]
+        center_xyz_list.append([x/counter, y/counter, z/counter])
+
+    df = pd.DataFrame(center_xyz_list, columns=["x", "y", "z"])
+    df.to_csv(filename, index=None)
+
+
+def getFaceList(filename):
+    faces = 0
+    with open(filename, 'r') as f:
+        Lines = f.readlines()
+
+    face_list = []
+    flagDone_1header_2pre = 0;
+    for line in Lines:
+        if flagDone_1header_2pre == 0:
+            if "}" in line:
+                flagDone_1header_2pre = 1
+
+        if flagDone_1header_2pre == 1:
+            if "(" in line:
+                flagDone_1header_2pre = 2
+            else:
+                faces = line
+        if flagDone_1header_2pre == 2 and "(" in line:
+            if 3 <= len(line.split(" ")) :
+                """
+                6
+                (
+                4(0 1 5 4)
+                4(0 4 6 2)
+                )
+                """
+                face = line.replace(")", "").replace("\n", "")
+                face = face.split(" ")
+                face[0] = face[0].split("(")[1]
+                face = [int(v) for v in face]
+                face_list.append(face)
+
+    faces = int(faces)
+    print("faces:", faces, len(face_list))
+    return face_list
+
+
+
+def getPointList(filename):
+    points = 0
+    with open(filename, 'r') as f:
+        Lines = f.readlines()
+
+    xyz_list = []
+    flagDone_1header_2pre = 0;
+    for line in Lines:
+        if flagDone_1header_2pre == 0:
+            if "}" in line:
+                flagDone_1header_2pre = 1
+
+        if flagDone_1header_2pre == 1:
+            if "(" in line:
+                flagDone_1header_2pre = 2
+            else:
+                points = line
+
+        if flagDone_1header_2pre == 2 and "(" in line:
+            if len(line.split(" ")) == 3:
+                """
+                8292
+                (
+                (-1 0 -1)
+                (-0.9 0 -1)
+                )
+                """
+                xyz = line.replace("(", "").replace(")", "").replace("\n", "")
+                xyz = xyz.split(" ")
+                xyz = [float(v) for v in xyz]
+                xyz_list.append(xyz)
+
+            elif 3 < len(line.split(" ")):
+                """
+                8((-1 0 -1) (1 0 -1) (-1 1 -1) (1 1 -1) (-1 0 1) (1 0 1) (-1 1 1) (1 1 1))
+                """
+                xyz_list = line.split(") (")
+                points = xyz_list[0].split("(")[0]
+                xyz_list[0] = xyz_list[0].split("(")[-1]
+                xyz_list = [xyz.replace("(", "").replace(")", "").replace("\n", "") for xyz in xyz_list]
+                xyz_list = [[float(v) for v in xyz.split(" ")] for xyz in xyz_list]
+
+
+    points = int(points)
+    print("points:", points, len(xyz_list))
+    return xyz_list
+
+
+if __name__ == '__main__':
+    main()
+```
