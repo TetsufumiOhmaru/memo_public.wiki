@@ -1,3 +1,12 @@
+* home
+```
+cdw(){
+  p=`echo "${1}"|sed "s/C:/\/mnt\/c/g"|sed "s/D:/\/mnt\/d/g"|sed "s/E:/\/mnt\/e/g"|sed "s/F:/\/mnt\/f/g"|sed "s/G:/\/mnt\/g/g"|sed "s/H:/\/mnt\/h/g"|sed "s/\\\\\/\//g"`
+  cd $p
+  pwd
+}
+```
+
 * Development of a MATLAB® Plume Impingement Tool for Fast System Analysis
 
 [[https://www.eucass.eu/doi/EUCASS2019-0661.pdf][EUCASS2019-0661.pdf]]
