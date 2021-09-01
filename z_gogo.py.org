@@ -1,0 +1,65 @@
+* z_gogo.py
+```
+from paraview.simple import *
+def main():
+    load_state("..", "case.foam", "org.pvsm")
+
+    gogo("l_flow_", "UMean_mixture", 0, 1000)
+    gogo("l_flow_", "Ma_mixture", 0, 5)
+    gogo("l_flow_", "overallT_mixture", 0, 1300)
+    gogo("l_flow_", "p_mixture", 0, 1.4)
+    gogo("l_flow_NDens", "rhoN_mixture", 0, 1.2e20)
+    gogo("l_flow_", "rotationalT_mixture", 0, 1300)
+    gogo("l_flow_", "translationalT_mixture", 0, 1300)
+    gogo("l_flow_", "vibrationalT_mixture", 0, 1300)
+    gogo("l_body_", "surfaceHeatTransfer_mixture", -200, 200)
+    gogo("l_body_", "surfaceShearStress_mixture", 0, 0.4)
+    gogo("l_check_countMean", "dsmcRhoNMean_mixture", 0, 70)
+    #gogo("l_check_count", "dsmcRhoN_mixture", None, None)
+
+
+def gogo(layout, value, min, max):
+    if layout[-1] == "_":
+        layout = layout + value.split("_")[0]
+    print(layout, value)
+    change_state("case.foam", value, min, max)  # arg1 might be "Slice1"
+    save_state(layout+".pvsm")
+    save_fig(layout+".png")
+
+
+def save_state(filename):
+    SaveState(filename)
+
+
+def load_state(dir_name, case_name, layout_name):
+    LoadState(layout_name, LoadStateDataFileOptions='Search files under specified directory', DataDirectory=dir_name, casefoamFileName=case_name)
+
+
+def change_state(source, value, min, max):
+    # casefoam = GetActiveSource()
+    casefoam = FindSource(source)
+    # set active source
+    SetActiveSource(casefoam)
+
+    renderView1 = GetActiveViewOrCreate('RenderView')
+    casefoamDisplay = GetDisplayProperties(casefoam, view=renderView1)
+    ColorBy(casefoamDisplay, ('CELLS', value, 'Magnitude'))
+    HideUnusedScalarBars()
+    casefoamDisplay.SetScalarBarVisibility(renderView1, True)
+
+    valueLUT = GetColorTransferFunction(value)
+    valueLUT.ApplyPreset('Rainbow Blended Grey', True)
+    valueLUT.NumberOfTableValues = 31
+    if min != None and max != None:
+        valueLUT.RescaleTransferFunction(min, max)
+
+
+def save_fig(filename):
+    renderView1 = FindViewOrCreate('RenderView1', viewtype='RenderView')
+    SaveScreenshot(filename, renderView1, ImageResolution=[1183, 794],OverrideColorPalette='WhiteBackground')
+
+
+main()
+#ref
+#[[https://kitware.github.io/paraview-docs/latest/python/paraview.simple.html][simple Module ? ParaView/Python 5.9.1 documentation]]
+```
