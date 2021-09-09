@@ -1,0 +1,15 @@
+* z_procColor.py
+```
+from paraview.simple import *
+import shutil
+def main():
+    min, max = 0, 1
+    for i in range(min, max+1, 1):
+        print(i)
+        shutil.copy2("case.foam", "./processor"+str(i)+"/case.foam")
+        casefoam = OpenFOAMReader(registrationName="proc "+str(i), FileName="./processor"+str(i)+"/case.foam")
+        #casefoam = OpenFOAMReader(registrationName='case.foam', FileName="./processor"+str(i)+"/case.foam")
+
+#if __name__ == '__main__':
+main()
+```
