@@ -1,3 +1,28 @@
+* z_gogo_loadBalance.sh
+```
+#!/bin/bash
+#tail -f `ls -t | tail -n 1`
+n=0
+nn=$(printf "%03d\n" "${n}")
+mpirun -np 2 dsmcFoamPlus -parallel > log.dsmcFoamPlus_$nn &
+for ((i=0; i < 99999999; i++)); do
+ lastline=`tail -n 1 log.dsmcFoamPlus_$nn`
+ if [ "$lastline" = "Finalising parallel run" ]; then
+  calctime=`grep ExecutionTime log.dsmcFoamPlus_$nn|wc -l`
+  if [ $calctime -eq 0 ];then
+    echo "comp"
+    break
+  fi
+  n=$((n+1))
+  nn=$(printf "%03d\n" "${n}")
+  echo "gogo "$nn
+  mpirun -np 2 dsmcFoamPlus -parallel > log.dsmcFoamPlus_$nn &
+ else
+  echo "still running "$nn $i
+  sleep 10
+ fi
+done
+```
 * z_procColor.py
 ```
 from paraview.simple import *
