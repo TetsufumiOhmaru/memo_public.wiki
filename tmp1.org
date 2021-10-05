@@ -49,3 +49,122 @@ def main():
 #if __name__ == '__main__':
 main()
 ```
+* gmsh
+```
+//freeCad -> iges -> gmsh -> msh -> points
+scale=1;
+Point(1) = {-54.591778, 0, 0, scale};
+Point(2) = {-54.591778, 3.729576748, 0, scale};
+Point(3) = {-45.703841209, 3.729576748, 0, scale};
+Point(4) = {-43.031090798, 1.712550996000001, 0, scale};
+Point(5) = {-42.1727, 1.425, 0, scale};
+Point(6) = {-41.38702686186218, 1.661159085791449, 0, scale};
+Point(7) = {-40.3165275, 2.451470278, 0, scale};
+Point(8) = {-38.505495, 3.713626686, 0, scale};
+Point(9) = {-34.6119675, 6.237939501, 0, scale};
+Point(10) = {-31.8050025, 7.791298218, 0, scale};
+Point(11) = {-28.0925925, 9.635859245, 0, scale};
+Point(12) = {-19.8526725, 12.79125026, 0, scale};
+Point(13) = {-14.01231, 14.58747339, 0, scale};
+Point(14) = {-6.6326625, 16.38352867, 0, scale};
+Point(15) = {0, 17.5, 0, scale};
+Point(16) = {0, 18.5, 0, scale/10};
+Point(101) = {-42.1727, 2.85, 0, scale};
+Point(17) = {-60, 18.5, 0, scale};
+Point(18) = {-60, 500, 0, scale*20};
+Point(19) = {1000, 500, 0, scale*20};
+Point(20) = {1000, 0, 0, scale*20};
+Point(21) = {18.5, 0, 0, scale};
+Point(22) = {10, 0, 0, scale};
+Point(102) = {0, 0, 0, scale};
+Point(23) = {-40.5, 0, 0, scale};
+Point(24) = {-42.1727, 0, 0, scale};
+Point(25) = {-43.46, 0, 0, scale};
+
+Line(1) = {1, 2};
+Line(2) = {2, 3};
+Line(3) = {3, 4};
+Circle(4) = {4, 101, 5};
+Circle(5) = {5, 101, 6};
+BSpline(6) = {6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+Line(7) = {15, 16};
+Line(8) = {16, 17};
+Line(9) = {17, 18};
+Line(10) = {18, 19};
+Line(11) = {19, 20};
+Line(12) = {20, 21};
+Line(13) = {21, 22};
+Line(14) = {22, 23};
+Line(15) = {23, 24};
+Line(16) = {24, 25};
+Line(17) = {25, 1};
+Circle(18) = {16, 102, 21};
+Line(19) = {15, 22};
+Line(20) = {6, 23};
+Line(21) = {5, 24};
+Line(22) = {4, 25};
+
+Curve Loop(1) = {17, 1, 2, 3, 22};
+Plane Surface(1) = {1};
+Curve Loop(2) = {16, -22, 4, 21};
+Plane Surface(2) = {2};
+Curve Loop(3) = {15, -21, 5, 20};
+Plane Surface(3) = {3};
+Curve Loop(4) = {14, -20, 6, 19};
+Plane Surface(4) = {4};
+Curve Loop(5) = {13, -19, 7, 18};
+Plane Surface(5) = {5};
+Curve Loop(6) = {8, 9, 10, 11, 12, -18};
+Plane Surface(6) = {6};
+
+grow=1.1;
+fine=1;
+
+Transfinite Curve {-1, 22, 21, 20, 19, 18} = 40*fine Using Progression grow;
+Transfinite Curve {2} = 10*fine Using Progression 1;
+Transfinite Curve {-3} = 10*fine Using Progression 1.2;
+Transfinite Curve {17} = 20*fine-1 Using Progression 1.07;
+Transfinite Curve {4,5,16,15} = 7*fine Using Progression 1;
+Transfinite Curve {6} = 71*fine Using Bump 1/4;
+Transfinite Curve {-14} = 71*fine Using Bump 1/1.1;
+Transfinite Curve {7,13} = 11*fine Using Progression 1;
+
+Transfinite Surface {1} = {1, 2, 4, 25};
+Transfinite Surface {2};
+Transfinite Surface {3};
+Transfinite Surface {4};
+Transfinite Surface {5};
+
+Mesh.RecombinationAlgorithm = 1;
+Mesh.Algorithm = 8;
+Mesh.RecombineAll = 1;
+///*
+Extrude {{1, 0, 0}, {0, 0, 0}, 5*Pi/180} {
+  Surface{1, 2, 3, 4, 5, 6}; Layers{1}; Recombine;
+}
+
+Rotate {{1, 0, 0}, {0, 0, 0}, -2.5*Pi/180} {
+  Volume{1, 2, 3, 4, 5, 6};
+}
+
+Physical Surface("inlet") = {127, 131, 134};
+Physical Surface("chamber") = {32};
+Physical Surface("slipwall") = {36, 123};
+Physical Surface("body") = {40, 57, 74, 91, 108};
+Physical Surface("wedge1") = {1, 2, 3, 4, 5, 6};
+Physical Surface("wedge2") = {44, 61, 78, 95, 112, 139};
+Physical Volume("fluid") = {1,2,3,4,5,6};
+
+Mesh 3;
+//*/
+//export ver2
+//gmshToFoam2 
+//transformPoints -scale "(0.001 0.001 0.001)"
+
+
+//exit最小格子(y+=3)
+//8.45E-06
+//throat最小格子(y+=3)
+//0.000241851
+
+```
