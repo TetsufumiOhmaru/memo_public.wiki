@@ -1,3 +1,11 @@
+* a
+```
+p4, https://www.bousai.metro.tokyo.lg.jp/_res/projects/default_project/_page_/001/015/650/20210928.pdf
+- 東京ビアホール&ビアテラス14
+- VINORIO
+- セントハウス　デン　マルノウチ
+- plustokyo rooftop
+```
 [[https://www.researchgate.net/profile/Ulrich-Deiters/publication/233765373_Modeling_of_the_N2O4-NO2_reacting_system/links/55cb247808aea2d9bdcc22d9/Modeling-of-the-N2O4-NO2-reacting-system.pdf][Modeling of the N2O4–NO2 reacting system, DOI:10.1039/B005464J]]
 
 [[https://automeris.io/WebPlotDigitizer/][WebPlotDigitizer - Extract data from plots, images, and maps]]
