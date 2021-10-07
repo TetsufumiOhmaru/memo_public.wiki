@@ -1,3 +1,37 @@
+* createPatchDict
+```
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  2.4.0                                 |
+|   \\  /    A nd           | Web:      www.OpenFOAM.org                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version    2.0;
+    format     ascii;
+    class      dictionary;
+    location   "system";
+    object     createPatchDict;
+}
+
+pointSync false;
+
+patches
+(
+    {
+        name    "chamber";
+        patchInfo
+        {
+            type    patch;
+        }
+        constructFrom set;
+        set     f0;
+    }
+);
+// ************************************************************************* //
+```
 * topoSetDict
 ```
 /*--------------------------------*- C++ -*----------------------------------*\
