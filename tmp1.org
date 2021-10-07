@@ -1,3 +1,38 @@
+* topoSetDict
+```
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  2.4.0                                 |
+|   \\  /    A nd           | Web:      www.OpenFOAM.org                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      topoSetDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+actions
+(
+    {
+        name    f0;
+        type    faceSet;
+        action  new;
+        //source  boxToCell;
+        source  cylinderToFace;
+        p1          (-0.0211 0 0);
+        p2           (-0.0209 0 0);
+        radius       0.01;
+    }
+);
+
+// ************************************************************************* //
+```
 * a
 ```
 p4, https://www.bousai.metro.tokyo.lg.jp/_res/projects/default_project/_page_/001/015/650/20210928.pdf
