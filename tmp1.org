@@ -1,3 +1,13 @@
+* spray in vacuum
+[[https://www.google.com/search?q=spray+in+vacuum+ice+spacecraft+injector&spell=1&sa=X&ved=2ahUKEwiDsf_f8L7zAhWK62EKHcuCBzcQBSgAegQIARA2&biw=1920&bih=912&dpr=1][spray in vacuum ice spacecraft injector - Google 検索]]
+
+[[https://digitalcommons.lsu.edu/cgi/viewcontent.cgi?article=3012&context=gradschool_disstheses][Characteristics of Water Sprays Under Vacuum Conditions.]]
+
+[[https://www.hindawi.com/journals/ijae/2018/3686802/][Research Progresses of Flash Evaporation in Aerospace Applications]]
+
+[[https://en.wikipedia.org/wiki/Flash_evaporation][Flash evaporation - Wikipedia]]
+
+
 * createPatchDict
 ```
 /*--------------------------------*- C++ -*----------------------------------*\
