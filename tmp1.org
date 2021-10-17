@@ -9,6 +9,7 @@
 
 [[https://www.researchgate.net/publication/304168758_Experimental_investigation_on_heat_transfer_characteristics_of_vacuum_spray_flash_evaporation_cooling][Experimental investigation on heat transfer characteristics of vacuum spray flash evaporation cooling | Request PDF]]
 
+[[https://www.researchgate.net/publication/251552635_An_experimental_investigation_on_the_breakup_of_surfactant-laden_non-Newtonian_jets][An experimental investigation on the breakup of surfactant-laden non-Newtonian jets | Request PDF]]
 * createPatchDict
 ```
 /*--------------------------------*- C++ -*----------------------------------*\
