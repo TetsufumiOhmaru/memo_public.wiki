@@ -10,6 +10,77 @@
 [[https://www.researchgate.net/publication/304168758_Experimental_investigation_on_heat_transfer_characteristics_of_vacuum_spray_flash_evaporation_cooling][Experimental investigation on heat transfer characteristics of vacuum spray flash evaporation cooling | Request PDF]]
 
 [[https://www.researchgate.net/publication/251552635_An_experimental_investigation_on_the_breakup_of_surfactant-laden_non-Newtonian_jets][An experimental investigation on the breakup of surfactant-laden non-Newtonian jets | Request PDF]]
+* z_openfoam_paraview_thrust.py
+```
+from paraview.simple import *
+
+def main():
+    eq_pair_list = makeEqPairList()
+    atCase = "GenerateSurfaceNormals1"
+    #atCase = "case.foam"
+    i = 0
+
+    for eq_pair in eq_pair_list:
+        i = i+1
+        newCase = "calc"+str(i)
+        calc(atCase, eq_pair[0], eq_pair[1], newCase)
+        atCase = newCase
+
+def makeEqPairList():
+    eq_pair_list = []
+    eq_pair_list.append(["avo", "6.022e23"])
+    eq_pair_list.append(["MW_N2", "28.0134"])
+    eq_pair_list.append(["MW_H2O", "18.016"])
+    eq_pair_list.append(["MW_H2", "2.016"])
+    eq_pair_list.append(["MW_CO", "28.0106"])
+    eq_pair_list.append(["MW_CO2", "44.01"])
+    eq_pair_list.append(["rho_N2", "(boundaryNumberDensity_N2/avo)*MW_N2/1000"])
+    eq_pair_list.append(["rho_H2O", "(boundaryNumberDensity_H2O/avo)*MW_H2O/1000"])
+    eq_pair_list.append(["rho_H2", "(boundaryNumberDensity_H2/avo)*MW_H2/1000"])
+    eq_pair_list.append(["rho_CO", "(boundaryNumberDensity_CO/avo)*MW_CO/1000"])
+    eq_pair_list.append(["rho_CO2", "(boundaryNumberDensity_CO2/avo)*MW_CO2/1000"])
+    eq_pair_list.append(["R_star", "8.3144622"])
+    eq_pair_list.append(["R_N2", "R_star*1000/MW_N2"])
+    eq_pair_list.append(["R_H2O", "R_star*1000/MW_H2O"])
+    eq_pair_list.append(["R_H2", "R_star*1000/MW_H2"])
+    eq_pair_list.append(["R_CO", "R_star*1000/MW_CO"])
+    eq_pair_list.append(["R_CO2", "R_star*1000/MW_CO2"])
+    eq_pair_list.append(["T", "(boundaryT_X+boundaryT_Y+boundaryT_Z)/3"])
+    eq_pair_list.append(["press_N2", "rho_N2*R_N2*T"])
+    eq_pair_list.append(["press_H2O", "rho_H2O*R_H2O*T"])
+    eq_pair_list.append(["press_H2", "rho_H2*R_H2*T"])
+    eq_pair_list.append(["press_CO", "rho_CO*R_CO*T"])
+    eq_pair_list.append(["press_CO2", "rho_CO2*R_CO2*T"])
+    eq_pair_list.append(["press_all", "press_N2+press_H2O+press_H2+press_CO+press_CO2"])
+    eq_pair_list.append(["rho_all", "rho_N2+rho_H2O+rho_H2+rho_CO+rho_CO2"])
+    eq_pair_list.append(["mFluxX", "(Normals_X*boundaryU_X+Normals_Y*boundaryU_Y+Normals_Z*boundaryU_Z)*boundaryU_X"])
+    eq_pair_list.append(["mFluxY", "(Normals_X*boundaryU_X+Normals_Y*boundaryU_Y+Normals_Z*boundaryU_Z)*boundaryU_Y"])
+    eq_pair_list.append(["mFluxZ", "(Normals_X*boundaryU_X+Normals_Y*boundaryU_Y+Normals_Z*boundaryU_Z)*boundaryU_Z"])
+    eq_pair_list.append(["momentumFlux_X", "rho_all*mFluxX"])
+    eq_pair_list.append(["momentumFlux_Y", "rho_all*mFluxY"])
+    eq_pair_list.append(["momentumFlux_Z", "rho_all*mFluxZ"])
+    eq_pair_list.append(["momentumPress_X", "press_all*Normals_X"])
+    eq_pair_list.append(["momentumPress_Y", "press_all*Normals_Y"])
+    eq_pair_list.append(["momentumPress_Z", "press_all*Normals_Z"])
+    eq_pair_list.append(["momentumBalance_X", "momentumFlux_X+momentumPress_X"])
+    eq_pair_list.append(["momentumBalance_Y", "momentumFlux_Y+momentumPress_Y"])
+    eq_pair_list.append(["momentumBalance_Z", "momentumFlux_Z+momentumPress_Z"])
+    eq_pair_list.append(["mdot", "rho_all*(Normals_X*boundaryU_X+Normals_Y*boundaryU_Y+Normals_Z*boundaryU_Z)"])
+    return eq_pair_list
+
+def calc(atCase, name, eq, newCase):
+    print(atCase+", "+name+", "+eq+", "+newCase)
+    source = FindSource(atCase)
+    calculator = Calculator(registrationName=newCase, Input=source)
+    calculator.AttributeType = 'Cell Data'
+    calculator.ResultArrayName = name
+    calculator.Function = eq
+    
+
+#if __name__ == '__main__':
+main()
+```
+
 * createPatchDict
 ```
 /*--------------------------------*- C++ -*----------------------------------*\
