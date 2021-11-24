@@ -1,3 +1,21 @@
+* 64
+```
+fff=hoge
+eee=pptm
+gzip ${fff}.${eee} -c | base64>${fff}.${eee}.gz64
+
+fff=hoge
+eee=pptm
+base64 -d ${fff}.${eee}.gz64 >${fff}.${eee}.gz
+gzip -d ${fff}.${eee}.gz
+-------
+ddd=directory
+tar -zcvf ${ddd}.tar.gz ${ddd};base64 -i ${ddd}.tar.gz>${ddd}.tar.gz64
+
+ddd=directory
+base64 -d ${ddd}.tar.gz64>${ddd}.tar.gz
+tar -zxvf ${ddd}.tar.gz
+'''
 * myDsmcFoamPlus.tar.gz64
 ```
 H4sIAPzCnWEAA+w9+3PbOI/7c/4KfrmZjOz6Gbeb27TpTJpH13N5+PJoZ6ftZGSJjnWVJa8eSd39
