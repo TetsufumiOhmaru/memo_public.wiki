@@ -1,3 +1,5 @@
+* a
+```
 plt.rcParams['axes.prop_cycle']=((plt.cycler('linestyle', ['-', '-', 'None', 'None', 'None', 'None', 'None', 'None', 'None', 'None']))
                                      + plt.cycler('marker', ['None', 'None', '.', '.', '.', '.', '.', '.', '.', '.'])
                                      + plt.cycler('linewidth', [2, 1, 1, 1, 1, 1, 1, 1, 1, 1])
@@ -16,3 +18,4 @@ ax1 = plt.plot(df[time_label], y, **{'marker':'None','linestyle':'-', 'linewidth
         ax.grid(which='major', color='black',linestyle='-', linewidth=0.2)
         # 補助目盛線の書式
         ax.grid(which='minor', color='black',linestyle='-', linewidth=0.1)
+```
