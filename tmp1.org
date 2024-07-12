@@ -1,1 +1,1 @@
-WebPlotDigitizer - Extract data from plots, images, and maps
+[[https://automeris.io/][automeris.io: AI assisted data extraction from charts using WebPlotDigitizer]]
