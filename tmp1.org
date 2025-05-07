@@ -1,13 +1,65 @@
-[[https://automeris.io/][automeris.io: AI assisted data extraction from charts using WebPlotDigitizer]]
+* dsmcFoamPlus install
+** pre
+```
+sudo apt-get update
+apt-get install build-essential flex bison cmake zlib1g-dev libboost-system-dev libboost-thread-dev libopenmpi-dev openmpi-bin gnuplot libreadline-dev libncurses-dev libxt-dev
+```
+[[https://openfoamwiki.net/index.php/Installation/Linux/OpenFOAM-2.4.0/Ubuntu][Installation/Linux/OpenFOAM-2.4.0/Ubuntu - OpenFOAMWiki]]
+
+[[https://openfoam.org/download/2-4-0-source/][Download v2.4.0 | Source Pack | OpenFOAM]]
+
+** pre2 for ubuntu20
+(gcc9 g++9だとOpenfoam2.4.0がエラーになる, 7は動く)
+*** for gcc7 g++7 on ubuntu20
+```
+sudo apt install gcc-7 g++-7
+
+type -a gcc
+ls -alt /bin/gcc*
+sudo update-alternatives --config gcc
+sudo update-alternatives --install /bin/gcc gcc /bin/gcc-8 8
+sudo update-alternatives --install /bin/gcc gcc /bin/gcc-7 7
+sudo update-alternatives --config gcc
+
+type -a g++
+ls -alt /bin/g++*
+sudo update-alternatives --config g++
+sudo update-alternatives --install /bin/g++ g++ /bin/g++-9 9
+sudo update-alternatives --install /bin/g++ g++ /bin/g++-7 7
+sudo update-alternatives --config g++
+```
+*** for gcc5 g++5 on ubuntu20
+[[https://askubuntu.com/questions/1235819/ubuntu-20-04-gcc-version-lower-than-gcc-7][Ubuntu 20.04 - gcc version lower than gcc-7 - Ask Ubuntu]]
+```
+1. sudo vim /etc/apt/sources.list
+
+2. Add the following lines in the sources.list file
+deb http://dk.archive.ubuntu.com/ubuntu/ xenial main
+deb http://dk.archive.ubuntu.com/ubuntu/ xenial universe
+
+3. sudo apt update
+4. sudo apt install g++-5 gcc-5
+```
 
 
-USAF Propellant Handbooks. Hydrazine Fuels, Volume 1. National | Technical Reports Library - NTIS (pdf P113)(N2H4: p75 eq2.3-5)
-https://ntrl.ntis.gov/NTRL/dashboard/searchResults/titleDetail/AD507864.xhtml
-
-* tmp
-** [[https://camo.githubusercontent.com/869ee8276313d0f7237cbc5cfec0d39e40813d93fa8d83958243c9ae2ece2c35/68747470733a2f2f6c68332e676f6f676c6575736572636f6e74656e742e636f6d2f6d743964336e795f646b39614d72667758626c42636f644e6764686d6f345a466f4d74356441576b2d4846704c6b353561736c7630384d3665506a77324732773169584748517671513941534d4f3634536379313241726f794a55324d6a50736c32735f33645733567a784f72353435304d564d613435366178456c4e5a43576b39776f6651427562436b3d73303b2e706e67][68747470733a2f2f6c68332e676f6f676c6575736572636f6e74656e742e636f6d2f6d743964336e795f646b39614d72667758626c42636f644e6764686d6f345a466f4d74356441576b2d4846704c6b353561736c7630384d3665506a77324732773169584748517671513941534d4f3634536379313241726f794a55324d6a50736c32735f33645733567a784f72353435304d564d613435366178456c4e5a43576b39776f6651427562436b3d73303b2e706e67 (1128×1662)]]
-
-** [[https://electrical-instrumentation.com/entry/orifice-flowmeter-calculation][オリフィス流量計 絞り径の計算方法 - プラント電気計装エンジニアのメモ]]
-
-** [[http://www-mdp.eng.cam.ac.uk/web/library/enginfo/aerothermal_dvd_only/aero/fprops/cvanalysis/node43.html][Flow through a Sharp-edged Orifice]]
-
+** download
+```
+git clone https://github.com/MicroNanoFlows/OpenFOAM-2.4.0-MNF.git
+git clone https://github.com/MicroNanoFlows/ThirdParty-2.4.0-MNF.git
+cd /opt/OpenFOAM/OpenFOAM-2.4.0-MNF
+git branch -r
+git checkout -b  "devel-craig" "origin/devel-craig"
+```
+** ~/.bashrc
+```
+source /opt/OpenFOAM/OpenFOAM-2.4.0-MNF/etc/bashrc
+```
+** OpenFOAM-2.4.0-MNF/etc/bashrc
+```
+foamInstall=/opt/OpenFOAM/$WM_PROJECT
+```
+** install
+```
+cd /opt/OpenFOAM/OpenFOAM-2.4.0-MNF
+./Allwmake 2>&1 | tee lllog
+```
