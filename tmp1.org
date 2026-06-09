@@ -58,10 +58,16 @@ def normalize_date(x):
         return f"20{yy}-{mm}-{dd}"
 
     formats = [
-        "%Y-%m-%d", "%d/%b/%y", "%d/%b/%Y",
-        "%d-%b-%y", "%d-%b-%Y", "%m/%d/%Y", "%Y/%m/%d",
+        "%Y-%m-%d",
+        "%d/%b/%y",
+        "%d/%b/%Y",
+        "%d-%b-%y",
+        "%d-%b-%Y",
+        "%m/%d/%Y",
+        "%Y/%m/%d",
         "%y-%m-%d"
     ]
+
     for fmt in formats:
         try:
             return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
@@ -80,18 +86,28 @@ def parse_milestones(description):
         return []
 
     out = []
-    for line in m.group(1).splitlines():
+    block = m.group(1)
+
+    for line in block.splitlines():
         line = line.strip()
         if not line or "|" not in line:
             continue
+
         parts = [p.strip() for p in line.split("|")]
         if len(parts) < 2:
             continue
+
         name = parts[0]
         date = normalize_date(parts[1])
         status = parts[2] if len(parts) >= 3 else "open"
+
         if name and date:
-            out.append({"name": name, "date": date, "status": status.lower()})
+            out.append({
+                "name": name,
+                "date": date,
+                "status": status.lower()
+            })
+
     return out
 
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
@@ -143,14 +159,25 @@ for key, item in items.items():
     else:
         roots.append(key)
 
-type_order = {"Epic": 0, "Story": 1, "Task": 2, "Sub-task": 3, "Subtask": 3}
+type_order = {
+    "Epic": 0,
+    "Story": 1,
+    "Task": 2,
+    "Sub-task": 3,
+    "Subtask": 3
+}
 
 def base_sort_key(k):
     x = items[k]
-    return (type_order.get(x["type"], 9), x["start"] or "9999-99-99", x["id"])
+    return (
+        type_order.get(x["type"], 9),
+        x["start"] or "9999-99-99",
+        x["id"]
+    )
 
 for k in children:
     children[k].sort(key=base_sort_key)
+
 roots.sort(key=base_sort_key)
 
 def min_date(a, b):
@@ -174,6 +201,7 @@ def compute_rollup_dates(key):
     item["rollupStart"] = s
     item["rollupEnd"] = e
     item["isRollupOnly"] = (not item["start"] or not item["end"]) and bool(s and e)
+
     return s, e
 
 for r in roots:
@@ -325,9 +353,17 @@ button, select {{
     line-height: 14px;
 }}
 
-.badge-epic {{ background: #d8c7ff; }}
-.badge-story {{ background: #cce5ff; }}
-.badge-sub {{ background: #e2f0d9; }}
+.badge-epic {{
+    background: #d8c7ff;
+}}
+
+.badge-story {{
+    background: #cce5ff;
+}}
+
+.badge-sub {{
+    background: #e2f0d9;
+}}
 
 .toggle {{
     cursor: pointer;
@@ -413,7 +449,7 @@ button, select {{
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
-    opacity: 0.9;
+    opacity: 0.95;
     font-size: 9px;
 }}
 
@@ -430,10 +466,21 @@ button, select {{
     outline: 3px solid #ffab00;
 }}
 
-.timeline-bar.epic {{ background: #7e57c2; }}
-.timeline-bar.story {{ background: #2f80ed; }}
-.timeline-bar.sub {{ background: #43a047; }}
-.timeline-bar.blocked {{ background: #d35400; }}
+.timeline-bar.epic {{
+    background: #7e57c2;
+}}
+
+.timeline-bar.story {{
+    background: #2f80ed;
+}}
+
+.timeline-bar.sub {{
+    background: #43a047;
+}}
+
+.timeline-bar.blocked {{
+    background: #d35400;
+}}
 
 .today-line {{
     position: absolute;
@@ -462,27 +509,35 @@ button, select {{
     border: 2px solid #333;
 }}
 
-.milestone.done {{ background: #36b37e; }}
-.milestone.open {{ background: #ffab00; }}
+.milestone.done {{
+    background: #36b37e;
+}}
+
+.milestone.open {{
+    background: #ffab00;
+}}
 
 .milestone-label {{
     position: absolute;
     font-size: 10px;
     color: #111;
     white-space: nowrap;
-    background: rgba(255,255,255,0.86);
+    background: rgba(255,255,255,0.88);
     padding: 1px 3px;
     border-radius: 3px;
-    transform: rotate(-45deg);
+    transform: rotate(-45deg) translateX(-50%);
     pointer-events: none;
-    left: 0px;
-    text-align: left;
+    left: 50%;
+    text-align: center;
 }}
 
-.milestone-label.lane0 {{ top: -22px; }}
-.milestone-label.lane1 {{ top: 14px; }}
-.milestone-label.lane2 {{ top: -36px; }}
-.milestone-label.lane3 {{ top: 28px; }}
+.milestone-label.top {{
+    top: -22px;
+}}
+
+.milestone-label.bottom {{
+    top: 15px;
+}}
 
 .toolbar-label {{
     font-size: 10px;
@@ -693,9 +748,16 @@ function rowMatchesAll(row, text) {{
     if (!text) return true;
     text = text.toLowerCase();
     return [
-        row.id, row.type, row.summary, row.status,
-        row.assignee, row.labels, row.priority,
-        row.epicSummary, row.storySummary, row.subtaskSummary
+        row.id,
+        row.type,
+        row.summary,
+        row.status,
+        row.assignee,
+        row.labels,
+        row.priority,
+        row.epicSummary,
+        row.storySummary,
+        row.subtaskSummary
     ].join(" ").toLowerCase().includes(text);
 }}
 
@@ -712,20 +774,24 @@ function rowMatches(row) {{
 
 function includeAncestors(ids) {{
     const result = new Set();
+
     for (const id of ids) {{
         let cur = byId[id];
+
         while (cur) {{
             result.add(cur.id);
             if (!cur.parent || !byId[cur.parent]) break;
             cur = byId[cur.parent];
         }}
     }}
+
     return result;
 }}
 
 function expandAncestorsOfMatchedRows() {{
     const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
     const ancestorIds = includeAncestors(matchedIds);
+
     for (const id of ancestorIds) {{
         const r = byId[id];
         if (r && r.hasChildren) expanded.add(id);
@@ -734,11 +800,14 @@ function expandAncestorsOfMatchedRows() {{
 
 function isVisibleByExpand(row, allowedIds) {{
     let cur = row;
+
     while (cur.parent && byId[cur.parent]) {{
         if (!expanded.has(cur.parent)) return false;
         cur = byId[cur.parent];
     }}
+
     if (allowedIds && !allowedIds.has(row.id)) return false;
+
     return true;
 }}
 
@@ -764,18 +833,27 @@ function sortFlatTreeRows(rows, mode) {{
         if (mode === "summary") return (r.summary || "").toLowerCase();
         if (mode === "status") return (r.status || "").toLowerCase();
         if (mode === "assignee") return (r.assignee || "").toLowerCase();
+
         if (mode === "priority") {{
-            const order = {{ "Highest": "0", "High": "1", "Medium": "2", "Low": "3" }};
+            const order = {{
+                "Highest": "0",
+                "High": "1",
+                "Medium": "2",
+                "Low": "3"
+            }};
             return order[r.priority] || "9";
         }}
+
         return r.start || r.rollupStart || "9999-99-99";
     }}
 
     function cmp(a, b) {{
         const av = keyValue(a);
         const bv = keyValue(b);
+
         if (av < bv) return -1;
         if (av > bv) return 1;
+
         return a.id.localeCompare(b.id);
     }}
 
@@ -787,6 +865,7 @@ function sortFlatTreeRows(rows, mode) {{
 
     const out = [];
     rootRows.sort(cmp).forEach(r => walk(r, out));
+
     return out;
 }}
 
@@ -821,6 +900,7 @@ function typeBadgeClass(type) {{
 function openDescriptionModal(id) {{
     const r = byId[id];
     if (!r) return;
+
     document.querySelector("#descTitle").textContent = r.id + " - " + r.summary;
     document.querySelector("#descBody").textContent = r.description || "(No description)";
     document.querySelector("#descModalBackdrop").style.display = "block";
@@ -851,16 +931,20 @@ function issueRenderer(params) {{
 
 function getDisplayedGridRows() {{
     const rows = [];
+
     if (!gridApi) return buildVisibleRows();
+
     for (let i = 0; i < gridApi.getDisplayedRowCount(); i++) {{
         const node = gridApi.getDisplayedRowAtIndex(i);
         if (node && node.data) rows.push(node.data);
     }}
+
     return rows;
 }}
 
 function selectIssue(id, scrollIntoView=false) {{
     selectedId = id;
+
     gridApi.forEachNode(node => {{
         if (node.data && node.data.id === id) {{
             node.setSelected(true);
@@ -869,6 +953,7 @@ function selectIssue(id, scrollIntoView=false) {{
             node.setSelected(false);
         }}
     }});
+
     gridApi.redrawRows();
     drawTimeline(getDisplayedGridRows());
 }}
@@ -882,38 +967,97 @@ const gridOptions = {{
     getRowId: params => params.data.id,
 
     columnDefs: [
-        {{ field: "summary", headerName: "Issue", minWidth: 420, flex: 2, cellRenderer: issueRenderer, sortable: false, filter: true }},
-        {{ field: "status", headerName: "Status", width: 96, filter: true }},
-        {{ field: "assignee", headerName: "Assignee", width: 92, filter: true }},
-        {{ field: "start", headerName: "Start", width: 86, filter: true }},
-        {{ field: "end", headerName: "Due", width: 86, filter: true }},
-        {{ field: "labels", headerName: "Labels", width: 150, filter: true }},
-        {{ field: "priority", headerName: "Prio", width: 75, filter: true }},
+        {{
+            field: "summary",
+            headerName: "Issue",
+            minWidth: 420,
+            flex: 2,
+            cellRenderer: issueRenderer,
+            sortable: false,
+            filter: true
+        }},
+        {{
+            field: "status",
+            headerName: "Status",
+            width: 96,
+            filter: true
+        }},
+        {{
+            field: "assignee",
+            headerName: "Assignee",
+            width: 92,
+            filter: true
+        }},
+        {{
+            field: "start",
+            headerName: "Start",
+            width: 86,
+            filter: true
+        }},
+        {{
+            field: "end",
+            headerName: "Due",
+            width: 86,
+            filter: true
+        }},
+        {{
+            field: "labels",
+            headerName: "Labels",
+            width: 150,
+            filter: true
+        }},
+        {{
+            field: "priority",
+            headerName: "Prio",
+            width: 75,
+            filter: true
+        }}
     ],
 
-    defaultColDef: {{ sortable: true, filter: true, resizable: true }},
+    defaultColDef: {{
+        sortable: true,
+        filter: true,
+        resizable: true
+    }},
 
     getRowClass: params => {{
         const classes = [];
         const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
+
         if (anyFilter && !params.data.filterMatched) classes.push("dim-row");
         if (params.data && params.data.id === selectedId) classes.push("selected-grid-row");
+
         return classes;
     }},
 
     onRowClicked: event => {{
         if (event.data) selectIssue(event.data.id, false);
     }},
-    onFilterChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
-    onSortChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
-    onModelUpdated: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
-    animateRows: false,
+
+    onFilterChanged: () => {{
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    }},
+
+    onSortChanged: () => {{
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    }},
+
+    onModelUpdated: () => {{
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    }},
+
+    animateRows: false
 }};
 
 const gridDiv = document.querySelector("#grid");
 const gridApi = agGrid.createGrid(gridDiv, gridOptions);
 
-if (defaultSettings.columnFilterModel) gridApi.setFilterModel(defaultSettings.columnFilterModel);
+if (defaultSettings.columnFilterModel) {{
+    gridApi.setFilterModel(defaultSettings.columnFilterModel);
+}}
 
 if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {{
     gridApi.applyColumnState({{
@@ -930,11 +1074,14 @@ function syncVerticalScrollSetup() {{
     setTimeout(() => {{
         const ganttArea = document.querySelector("#gantt_area");
         const el = findGridScrollElement();
+
         if (!el || el === gridScrollEl) return;
+
         gridScrollEl = el;
 
         gridScrollEl.addEventListener("scroll", () => {{
             if (syncLock) return;
+
             syncLock = true;
             ganttArea.scrollTop = gridScrollEl.scrollTop;
             syncLock = false;
@@ -942,6 +1089,7 @@ function syncVerticalScrollSetup() {{
 
         ganttArea.addEventListener("scroll", () => {{
             if (syncLock) return;
+
             syncLock = true;
             if (gridScrollEl) gridScrollEl.scrollTop = ganttArea.scrollTop;
             syncLock = false;
@@ -951,12 +1099,16 @@ function syncVerticalScrollSetup() {{
 
 function barClass(row, rollup=false) {{
     let cls = "timeline-bar";
+
     if (rollup) cls += " rollup";
+
     if (row.type === "Epic") cls += " epic";
     else if (row.type === "Story") cls += " story";
     else if (row.type === "Sub-task" || row.type === "Subtask") cls += " sub";
+
     if (row.status === "Blocked") cls += " blocked";
     if (row.id === selectedId) cls += " selected-bar";
+
     return cls;
 }}
 
@@ -988,14 +1140,24 @@ function openJira(url) {{
 function drawTimeline(rows) {{
     const gantt = document.querySelector("#gantt");
     gantt.innerHTML = "";
+
     const DW = dayWidth();
 
     const datedFromTasks = rows
-        .map(r => ({{...r, s: parseDate(r.start || r.rollupStart), e: parseDate(r.end || r.rollupEnd)}}))
+        .map(r => ({{
+            ...r,
+            s: parseDate(r.start || r.rollupStart),
+            e: parseDate(r.end || r.rollupEnd)
+        }}))
         .filter(r => r.s && r.e && r.e >= r.s);
 
     const datedFromMs = rows.flatMap(r =>
-        (r.milestones || []).map(ms => ({{...ms, d: parseDate(ms.date)}})).filter(ms => ms.d)
+        (r.milestones || [])
+            .map(ms => ({{
+                ...ms,
+                d: parseDate(ms.date)
+            }}))
+            .filter(ms => ms.d)
     );
 
     if (datedFromTasks.length === 0 && datedFromMs.length === 0) {{
@@ -1003,7 +1165,11 @@ function drawTimeline(rows) {{
         return;
     }}
 
-    let allDates = [...datedFromTasks.flatMap(r => [r.s, r.e]), ...datedFromMs.map(ms => ms.d)];
+    let allDates = [
+        ...datedFromTasks.flatMap(r => [r.s, r.e]),
+        ...datedFromMs.map(ms => ms.d)
+    ];
+
     let minDate = new Date(Math.min(...allDates));
     let maxDate = new Date(Math.max(...allDates));
 
@@ -1028,13 +1194,16 @@ function drawTimeline(rows) {{
     gantt.appendChild(header);
 
     let curLabel = labelStepStart(minDate);
+
     while (curLabel <= maxDate) {{
         const x = daysBetween(minDate, curLabel) * DW;
+
         const label = document.createElement("div");
         label.className = "time-label";
         label.style.left = x + "px";
         label.style.height = height + "px";
         label.textContent = formatLabel(curLabel);
+
         header.appendChild(label);
         curLabel = nextLabelDate(curLabel);
     }}
@@ -1042,6 +1211,7 @@ function drawTimeline(rows) {{
     if (scaleMode === "week") {{
         for (let i = 0; i < totalDays; i++) {{
             const d = addDays(minDate, i);
+
             if (d.getDay() === 0 || d.getDay() === 6) {{
                 const w = document.createElement("div");
                 w.className = "weekend";
@@ -1098,9 +1268,10 @@ function drawTimeline(rows) {{
 
             if (!isRollup) {{
                 const assignee = r.assignee && r.assignee !== "Unassigned" ? r.assignee : "";
+
                 bar.innerHTML = `
                     <span class="timeline-bar-text">${{r.summary}}</span>
-                    <span class="timeline-bar-subtext">${{r.id}} ${{assignee ? " / " + assignee : ""}}</span>
+                    <span class="timeline-bar-subtext">${{r.id}}${{assignee ? " / " + assignee : ""}}</span>
                 `;
             }}
 
@@ -1118,33 +1289,23 @@ function drawTimeline(rows) {{
             rowDiv.appendChild(bar);
         }}
 
-        const placedLabelEnds = [];
-
-        (r.milestones || []).forEach(ms => {{
+        (r.milestones || []).forEach((ms, msIndex) => {{
             const md = parseDate(ms.date);
             if (!md) return;
 
             const mx = daysBetween(minDate, md) * DW;
-
-            let lane = 0;
-            const approxTextWidth = Math.max(36, ms.name.length * 7);
-            while (placedLabelEnds[lane] !== undefined && mx < placedLabelEnds[lane] + 4) {{
-                lane += 1;
-            }}
-            placedLabelEnds[lane] = mx + approxTextWidth;
-
-            const markerTopByLane = [5, 17, 5, 17, 5, 17];
-            const labelLane = lane % 4;
+            const labelClass = msIndex % 2 === 0 ? "top" : "bottom";
 
             const marker = document.createElement("div");
             marker.className = "milestone " + (ms.status === "done" ? "done" : "open");
             marker.style.left = (mx - 6) + "px";
-            marker.style.top = markerTopByLane[lane % markerTopByLane.length] + "px";
+            marker.style.top = "9px";
             marker.title = `${{r.id}} ${{ms.name}}\\n${{ms.date}}\\n${{ms.status}}`;
 
             const label = document.createElement("div");
-            label.className = "milestone-label lane" + labelLane;
+            label.className = "milestone-label " + labelClass;
             label.textContent = ms.name;
+
             marker.appendChild(label);
 
             marker.addEventListener("click", ev => {{
@@ -1175,6 +1336,7 @@ function refresh() {{
                 if (node.data && node.data.id === selectedId) node.setSelected(true);
             }});
         }}
+
         drawTimeline(getDisplayedGridRows());
     }}, 0);
 }}
@@ -1182,6 +1344,7 @@ function refresh() {{
 function toggleRow(id) {{
     if (expanded.has(id)) expanded.delete(id);
     else expanded.add(id);
+
     refresh();
 }}
 
@@ -1207,8 +1370,10 @@ function clearFilter() {{
     document.querySelector("#subtaskFilterText").value = "";
 
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
+
     gridApi.setFilterModel(null);
     gridApi.onFilterChanged();
+
     refresh();
 }}
 
@@ -1273,23 +1438,34 @@ function collectSettings() {{
         columnFilterModel: gridApi.getFilterModel(),
         sortModel: gridApi.getColumnState()
             .filter(c => c.sort)
-            .map(c => ({{ colId: c.colId, sort: c.sort, sortIndex: c.sortIndex }}))
+            .map(c => ({{
+                colId: c.colId,
+                sort: c.sort,
+                sortIndex: c.sortIndex
+            }}))
     }};
 }}
 
 function saveSettings() {{
     const settings = collectSettings();
-    const blob = new Blob([JSON.stringify(settings, null, 2)], {{ type: "application/json" }});
+
+    const blob = new Blob(
+        [JSON.stringify(settings, null, 2)],
+        {{ type: "application/json" }}
+    );
 
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
+
     a.href = url;
     a.download = "jira_view_settings.json";
     a.click();
+
     URL.revokeObjectURL(url);
 
     const status = document.querySelector("#saveStatus");
     status.textContent = "saved";
+
     setTimeout(() => status.textContent = "", 2500);
 }}
 
