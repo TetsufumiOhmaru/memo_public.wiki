@@ -7,7 +7,6 @@ from pathlib import Path
 
 CSV_FILE = "jira_timeline_test_data.csv"
 OUT_FILE = "jira_timeline.html"
-
 JIRA_BASE_URL = "https://iiiiii-jira.atlassian.net"
 
 DEFAULT_SETTINGS = {
@@ -36,33 +35,15 @@ def pick_col(df, candidates, default_name):
 df = pd.read_csv(CSV_FILE).fillna("")
 
 col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
-col_issue_type = pick_col(df, ["Issue type", "Type"], "Issue type")
+col_issue_type = pick_col(df, ["Issue Type", "Issue type", "Type"], "Issue Type")
 col_summary = pick_col(df, ["Summary"], "Summary")
 col_parent = pick_col(df, ["Parent", "Parent key"], "Parent")
 col_status = pick_col(df, ["Status"], "Status")
 col_assignee = pick_col(df, ["Assignee"], "Assignee")
-
-col_start = pick_col(df, [
-    "Start date",
-    "Custom field (Start date)",
-    "Custom field (Start Date)",
-    "Target start",
-    "Custom field (Target start)"
-], "Start date")
-
-col_end = pick_col(df, [
-    "Due date",
-    "Due Date",
-    "Custom field (Due date)",
-    "Custom field (Due Date)",
-    "End date",
-    "Custom field (End date)",
-    "Target end",
-    "Custom field (Target end)"
-], "Due date")
-
+col_start = pick_col(df, ["Custom field (Start date)", "Start date", "Start Date"], "Custom field (Start date)")
+col_end = pick_col(df, ["Due date", "Due Date", "Custom field (Due date)", "End date"], "Due date")
 col_labels = pick_col(df, ["Labels"], "Labels")
-col_components = pick_col(df, ["Components", "Component/s"], "Components")
+col_priority = pick_col(df, ["Priority"], "Priority")
 
 items = {}
 
@@ -82,7 +63,7 @@ for _, r in df.iterrows():
         "start": str(r[col_start]),
         "end": str(r[col_end]),
         "labels": str(r[col_labels]),
-        "component": str(r[col_components]),
+        "priority": str(r[col_priority]),
     }
 
 children = {k: [] for k in items}
@@ -147,15 +128,8 @@ input {{ padding: 6px; width: 320px; }}
 button, select {{ padding: 6px 10px; }}
 
 .issue-cell {{ display: flex; align-items: center; gap: 6px; white-space: nowrap; }}
-.issue-key {{
-    color: #0052cc;
-    font-size: 12px;
-    min-width: 78px;
-    text-decoration: none;
-    font-weight: 600;
-}}
+.issue-key {{ color: #0052cc; font-size: 12px; min-width: 78px; text-decoration: none; font-weight: 600; }}
 .issue-key:hover {{ text-decoration: underline; }}
-
 .badge {{ font-size: 11px; padding: 2px 5px; border-radius: 4px; background: #eee; }}
 .badge-epic {{ background: #d8c7ff; }}
 .badge-story {{ background: #cce5ff; }}
@@ -169,29 +143,12 @@ button, select {{ padding: 6px 10px; }}
 .time-label {{ position: absolute; top: 8px; font-size: 12px; color: #333; border-left: 1px solid #ccc; padding-left: 4px; height: 32px; }}
 .timeline-row {{ position: relative; height: 30px; border-bottom: 1px solid #eee; }}
 .timeline-row.dim {{ opacity: 0.38; }}
-
-.timeline-bar {{
-    position: absolute;
-    top: 5px;
-    height: 20px;
-    border-radius: 4px;
-    background: #4c78a8;
-    color: white;
-    font-size: 10px;
-    line-height: 20px;
-    padding-left: 5px;
-    overflow: hidden;
-    white-space: nowrap;
-    cursor: pointer;
-}}
-.timeline-bar:hover {{
-    outline: 2px solid rgba(0,0,0,0.25);
-}}
+.timeline-bar {{ position: absolute; top: 5px; height: 20px; border-radius: 4px; background: #4c78a8; color: white; font-size: 10px; line-height: 20px; padding-left: 5px; overflow: hidden; white-space: nowrap; cursor: pointer; }}
+.timeline-bar:hover {{ outline: 2px solid rgba(0,0,0,0.25); }}
 .timeline-bar.epic {{ background: #7e57c2; }}
 .timeline-bar.story {{ background: #2f80ed; }}
 .timeline-bar.sub {{ background: #43a047; }}
 .timeline-bar.blocked {{ background: #d35400; }}
-
 .today-line {{ position: absolute; top: 0; bottom: 0; width: 2px; background: red; z-index: 4; }}
 .weekend {{ position: absolute; top: 40px; bottom: 0; background: rgba(0,0,0,0.035); }}
 .assignee-label {{ font-size: 10px; opacity: 0.9; }}
@@ -216,9 +173,7 @@ button, select {{ padding: 6px 10px; }}
 
 <div id="main">
     <div id="grid" class="ag-theme-quartz"></div>
-    <div id="gantt_area">
-        <div id="gantt"></div>
-    </div>
+    <div id="gantt_area"><div id="gantt"></div></div>
 </div>
 
 <script>
@@ -229,18 +184,17 @@ const byId = Object.fromEntries(allRows.map(r => [r.id, r]));
 let expanded = new Set();
 let filterText = defaultSettings.topFilter || "";
 let scaleMode = defaultSettings.scaleMode || "month";
+let syncLock = false;
+let gridScrollEl = null;
+
+const ROW_HEIGHT = 30;
+const HEADER_HEIGHT = 40;
 
 if (defaultSettings.expanded === "all") {{
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
 }} else if (Array.isArray(defaultSettings.expandedIds)) {{
     expanded = new Set(defaultSettings.expandedIds);
 }}
-
-let syncLock = false;
-let gridScrollEl = null;
-
-const ROW_HEIGHT = 30;
-const HEADER_HEIGHT = 40;
 
 document.querySelector("#filterText").value = filterText;
 document.querySelector("#scaleSelect").value = scaleMode;
@@ -285,21 +239,14 @@ function fmtYear(d) {{
 function rowMatches(row, text) {{
     if (!text) return true;
     text = text.toLowerCase();
-
     return [
-        row.id,
-        row.type,
-        row.summary,
-        row.status,
-        row.assignee,
-        row.labels,
-        row.component
+        row.id, row.type, row.summary, row.status,
+        row.assignee, row.labels, row.priority
     ].join(" ").toLowerCase().includes(text);
 }}
 
 function includeAncestors(ids) {{
     const result = new Set();
-
     for (const id of ids) {{
         let cur = byId[id];
         while (cur) {{
@@ -308,7 +255,6 @@ function includeAncestors(ids) {{
             cur = byId[cur.parent];
         }}
     }}
-
     return result;
 }}
 
@@ -364,13 +310,8 @@ function issueRenderer(params) {{
         <div class="issue-cell" style="padding-left:${{indent}}px">
             ${{toggle}}
             <span class="${{typeBadgeClass(r.type)}}">${{r.type}}</span>
-            <a
-                href="${{r.url}}"
-                target="_blank"
-                class="issue-key"
-                onclick="event.stopPropagation();"
-                title="Open ${{r.id}} in Jira"
-            >${{r.id}}</a>
+            <a href="${{r.url}}" target="_blank" class="issue-key"
+               onclick="event.stopPropagation();" title="Open ${{r.id}} in Jira">${{r.id}}</a>
             <span class="summary">${{r.summary}}</span>
         </div>
     `;
@@ -379,7 +320,6 @@ function issueRenderer(params) {{
 function getDisplayedGridRows() {{
     const rows = [];
     if (!gridApi) return buildVisibleRows();
-
     for (let i = 0; i < gridApi.getDisplayedRowCount(); i++) {{
         const node = gridApi.getDisplayedRowAtIndex(i);
         if (node && node.data) rows.push(node.data);
@@ -395,9 +335,9 @@ const gridOptions = {{
         {{ field: "status", headerName: "Status", width: 125, filter: true }},
         {{ field: "assignee", headerName: "Assignee", width: 115, filter: true }},
         {{ field: "start", headerName: "Start", width: 105, filter: true }},
-        {{ field: "end", headerName: "End", width: 105, filter: true }},
+        {{ field: "end", headerName: "Due", width: 105, filter: true }},
         {{ field: "labels", headerName: "Labels", width: 220, filter: true }},
-        {{ field: "component", headerName: "Component", width: 150, filter: true }},
+        {{ field: "priority", headerName: "Priority", width: 110, filter: true }},
     ],
 
     defaultColDef: {{
