@@ -228,21 +228,21 @@ html = f"""
 <style>
 :root {{
     --row-height: 30px;
-    --header-height: 40px;
+    --header-height: 46px;
 }}
 
 body {{
     margin: 0;
     font-family: Arial, sans-serif;
-    font-size: 13px;
+    font-size: 12px;
 }}
 
 #toolbar {{
     height: 58px;
     display: flex;
-    gap: 6px;
+    gap: 5px;
     align-items: center;
-    padding: 6px 8px;
+    padding: 5px 7px;
     border-bottom: 1px solid #ccc;
     flex-wrap: wrap;
     box-sizing: border-box;
@@ -254,12 +254,12 @@ body {{
 }}
 
 #grid {{
-    width: 56%;
+    width: 64%;
     height: 100%;
 }}
 
 #gantt_area {{
-    width: 44%;
+    width: 36%;
     height: 100%;
     overflow: auto;
     border-left: 1px solid #ccc;
@@ -273,26 +273,26 @@ body {{
 }}
 
 input {{
-    padding: 4px 6px;
-    width: 125px;
-    font-size: 12px;
+    padding: 3px 5px;
+    width: 96px;
+    font-size: 11px;
 }}
 
 button, select {{
-    padding: 4px 7px;
-    font-size: 12px;
+    padding: 3px 6px;
+    font-size: 11px;
 }}
 
 .ag-theme-quartz {{
     --ag-header-height: var(--header-height);
     --ag-row-height: var(--row-height);
-    --ag-font-size: 13px;
+    --ag-font-size: 12px;
 }}
 
 .issue-cell {{
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     white-space: nowrap;
     height: var(--row-height);
     line-height: var(--row-height);
@@ -300,8 +300,8 @@ button, select {{
 
 .issue-key {{
     color: #0052cc;
-    font-size: 12px;
-    min-width: 78px;
+    font-size: 11px;
+    min-width: 68px;
     text-decoration: none;
     font-weight: 600;
 }}
@@ -318,8 +318,8 @@ button, select {{
 }}
 
 .badge {{
-    font-size: 11px;
-    padding: 2px 5px;
+    font-size: 10px;
+    padding: 1px 4px;
     border-radius: 4px;
     background: #eee;
     line-height: 14px;
@@ -331,13 +331,13 @@ button, select {{
 
 .toggle {{
     cursor: pointer;
-    width: 14px;
+    width: 13px;
     display: inline-block;
     color: #444;
 }}
 
 .toggle-empty {{
-    width: 14px;
+    width: 13px;
     display: inline-block;
 }}
 
@@ -361,13 +361,15 @@ button, select {{
 
 .time-label {{
     position: absolute;
-    top: 8px;
-    font-size: 12px;
+    top: 4px;
+    font-size: 10px;
     color: #333;
     border-left: 1px solid #ccc;
-    padding-left: 4px;
-    height: 32px;
+    padding-left: 3px;
+    height: 42px;
     box-sizing: border-box;
+    line-height: 13px;
+    white-space: pre-line;
 }}
 
 .timeline-row {{
@@ -387,18 +389,32 @@ button, select {{
 
 .timeline-bar {{
     position: absolute;
-    top: 5px;
-    height: 20px;
+    top: 4px;
+    height: 22px;
     border-radius: 4px;
     background: #4c78a8;
     color: white;
     font-size: 10px;
-    line-height: 20px;
-    padding-left: 5px;
+    line-height: 11px;
+    padding: 1px 4px;
     overflow: hidden;
     white-space: nowrap;
     cursor: pointer;
     box-sizing: border-box;
+}}
+
+.timeline-bar-text {{
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}}
+
+.timeline-bar-subtext {{
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.9;
+    font-size: 9px;
 }}
 
 .timeline-bar.rollup {{
@@ -440,7 +456,7 @@ button, select {{
     width: 12px;
     height: 12px;
     transform: rotate(45deg);
-    z-index: 6;
+    z-index: 7;
     cursor: pointer;
     box-sizing: border-box;
     border: 2px solid #333;
@@ -454,37 +470,29 @@ button, select {{
     font-size: 10px;
     color: #111;
     white-space: nowrap;
-    background: rgba(255,255,255,0.82);
+    background: rgba(255,255,255,0.86);
     padding: 1px 3px;
     border-radius: 3px;
     transform: rotate(-45deg);
     pointer-events: none;
+    left: 0px;
+    text-align: left;
 }}
 
-.milestone-label.top {{
-    left: -6px;
-    top: -22px;
-}}
-
-.milestone-label.bottom {{
-    left: 8px;
-    top: 12px;
-}}
-
-.assignee-label {{
-    font-size: 10px;
-    opacity: 0.9;
-}}
+.milestone-label.lane0 {{ top: -22px; }}
+.milestone-label.lane1 {{ top: 14px; }}
+.milestone-label.lane2 {{ top: -36px; }}
+.milestone-label.lane3 {{ top: 28px; }}
 
 .toolbar-label {{
-    font-size: 11px;
+    font-size: 10px;
     color: #555;
-    margin-left: 2px;
+    margin-left: 1px;
 }}
 
 #saveStatus {{
     color: #555;
-    font-size: 12px;
+    font-size: 11px;
 }}
 
 #descModalBackdrop {{
@@ -541,7 +549,7 @@ button, select {{
     <span class="toolbar-label">All</span><input id="filterText" placeholder="All" />
     <span class="toolbar-label">Epic</span><input id="epicFilterText" placeholder="Epic" />
     <span class="toolbar-label">Story</span><input id="storyFilterText" placeholder="Story" />
-    <span class="toolbar-label">Sub</span><input id="subtaskFilterText" placeholder="Sub-task" />
+    <span class="toolbar-label">Sub</span><input id="subtaskFilterText" placeholder="Sub" />
 
     <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
@@ -610,7 +618,7 @@ let syncLock = false;
 let gridScrollEl = null;
 
 const ROW_HEIGHT = 30;
-const HEADER_HEIGHT = 40;
+const HEADER_HEIGHT = 46;
 
 if (defaultSettings.expanded === "all") {{
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
@@ -660,7 +668,7 @@ function startOfWeek(d) {{
 }}
 
 function fmtMonth(d) {{
-    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+    return d.getFullYear() + "\\n" + String(d.getMonth() + 1).padStart(2, "0");
 }}
 
 function fmtWeek(d) {{
@@ -669,7 +677,7 @@ function fmtWeek(d) {{
 
 function fmtQuarter(d) {{
     const q = Math.floor(d.getMonth() / 3) + 1;
-    return d.getFullYear() + " Q" + q;
+    return d.getFullYear() + "\\nQ" + q;
 }}
 
 function fmtYear(d) {{
@@ -824,7 +832,7 @@ function closeDescriptionModal() {{
 
 function issueRenderer(params) {{
     const r = params.data;
-    const indent = r.level * 22;
+    const indent = r.level * 20;
 
     const toggle = r.hasChildren
         ? `<span class="toggle" onclick="toggleRow('${{r.id}}')">${{expanded.has(r.id) ? "▼" : "▶"}}</span>`
@@ -874,13 +882,13 @@ const gridOptions = {{
     getRowId: params => params.data.id,
 
     columnDefs: [
-        {{ field: "summary", headerName: "Issue", minWidth: 520, flex: 2, cellRenderer: issueRenderer, sortable: false, filter: true }},
-        {{ field: "status", headerName: "Status", width: 125, filter: true }},
-        {{ field: "assignee", headerName: "Assignee", width: 115, filter: true }},
-        {{ field: "start", headerName: "Start", width: 105, filter: true }},
-        {{ field: "end", headerName: "Due", width: 105, filter: true }},
-        {{ field: "labels", headerName: "Labels", width: 220, filter: true }},
-        {{ field: "priority", headerName: "Priority", width: 110, filter: true }},
+        {{ field: "summary", headerName: "Issue", minWidth: 420, flex: 2, cellRenderer: issueRenderer, sortable: false, filter: true }},
+        {{ field: "status", headerName: "Status", width: 96, filter: true }},
+        {{ field: "assignee", headerName: "Assignee", width: 92, filter: true }},
+        {{ field: "start", headerName: "Start", width: 86, filter: true }},
+        {{ field: "end", headerName: "Due", width: 86, filter: true }},
+        {{ field: "labels", headerName: "Labels", width: 150, filter: true }},
+        {{ field: "priority", headerName: "Prio", width: 75, filter: true }},
     ],
 
     defaultColDef: {{ sortable: true, filter: true, resizable: true }},
@@ -1088,12 +1096,18 @@ function drawTimeline(rows) {{
             bar.style.width = barWidth + "px";
             bar.title = `${{r.id}} ${{r.summary}}\\n${{displayStart}} - ${{displayEnd}}${{isRollup ? " (rollup)" : ""}}\\n${{r.status}} / ${{r.assignee}}`;
 
-            const assignee = r.assignee && r.assignee !== "Unassigned" ? ` / ${{r.assignee}}` : "";
-            bar.innerHTML = isRollup ? "" : `${{r.id}}<span class="assignee-label">${{assignee}}</span>`;
+            if (!isRollup) {{
+                const assignee = r.assignee && r.assignee !== "Unassigned" ? r.assignee : "";
+                bar.innerHTML = `
+                    <span class="timeline-bar-text">${{r.summary}}</span>
+                    <span class="timeline-bar-subtext">${{r.id}} ${{assignee ? " / " + assignee : ""}}</span>
+                `;
+            }}
 
             bar.addEventListener("click", ev => {{
                 ev.stopPropagation();
                 selectIssue(r.id, true);
+                openDescriptionModal(r.id);
             }});
 
             bar.addEventListener("dblclick", ev => {{
@@ -1104,34 +1118,39 @@ function drawTimeline(rows) {{
             rowDiv.appendChild(bar);
         }}
 
-        const msByDay = {{}};
+        const placedLabelEnds = [];
 
         (r.milestones || []).forEach(ms => {{
             const md = parseDate(ms.date);
             if (!md) return;
 
-            const key = ms.date;
-            msByDay[key] = (msByDay[key] || 0) + 1;
-            const stack = msByDay[key] - 1;
-
             const mx = daysBetween(minDate, md) * DW;
-            const top = stack % 2 === 0 ? 3 : 15;
-            const labelClass = stack % 2 === 0 ? "top" : "bottom";
+
+            let lane = 0;
+            const approxTextWidth = Math.max(36, ms.name.length * 7);
+            while (placedLabelEnds[lane] !== undefined && mx < placedLabelEnds[lane] + 4) {{
+                lane += 1;
+            }}
+            placedLabelEnds[lane] = mx + approxTextWidth;
+
+            const markerTopByLane = [5, 17, 5, 17, 5, 17];
+            const labelLane = lane % 4;
 
             const marker = document.createElement("div");
             marker.className = "milestone " + (ms.status === "done" ? "done" : "open");
-            marker.style.left = (mx - 6 + stack * 14) + "px";
-            marker.style.top = top + "px";
+            marker.style.left = (mx - 6) + "px";
+            marker.style.top = markerTopByLane[lane % markerTopByLane.length] + "px";
             marker.title = `${{r.id}} ${{ms.name}}\\n${{ms.date}}\\n${{ms.status}}`;
 
             const label = document.createElement("div");
-            label.className = "milestone-label " + labelClass;
+            label.className = "milestone-label lane" + labelLane;
             label.textContent = ms.name;
             marker.appendChild(label);
 
             marker.addEventListener("click", ev => {{
                 ev.stopPropagation();
                 selectIssue(r.id, true);
+                openDescriptionModal(r.id);
             }});
 
             marker.addEventListener("dblclick", ev => {{
@@ -1224,9 +1243,9 @@ function changeViewMode() {{
         ganttArea.style.width = "100%";
     }} else {{
         grid.style.display = "block";
-        grid.style.width = "56%";
+        grid.style.width = "64%";
         ganttArea.style.display = "block";
-        ganttArea.style.width = "44%";
+        ganttArea.style.width = "36%";
     }}
 
     setTimeout(() => {{
