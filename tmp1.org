@@ -4,8 +4,9 @@ import json
 import sys
 import webbrowser
 from pathlib import Path
+from datetime import datetime
 
-CSV_FILE = "jira_timeline_test_data.csv"
+CSV_FILE = "jira_timeline_test_data_v2.csv"
 OUT_FILE = "jira_timeline.html"
 JIRA_BASE_URL = "https://iiiiii-jira.atlassian.net"
 
@@ -20,8 +21,7 @@ DEFAULT_SETTINGS = {
 if len(sys.argv) >= 2:
     config_path = Path(sys.argv[1])
     with config_path.open("r", encoding="utf-8") as f:
-        user_settings = json.load(f)
-    DEFAULT_SETTINGS.update(user_settings)
+        DEFAULT_SETTINGS.update(json.load(f))
 
 
 def pick_col(df, candidates, default_name):
@@ -32,17 +32,59 @@ def pick_col(df, candidates, default_name):
     return default_name
 
 
-df = pd.read_csv(CSV_FILE).fillna("")
+def merge_duplicate_columns(df, base_name):
+    cols = [c for c in df.columns if c == base_name or c.startswith(base_name + ".")]
+    if not cols:
+        df[base_name] = ""
+        return base_name
+
+    df[base_name + "_merged"] = (
+        df[cols]
+            .fillna("")
+            .astype(str)
+            .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
+    )
+    return base_name + "_merged"
+
+
+def normalize_date(x):
+    s = str(x).strip()
+    if not s or s.lower() == "nan":
+        return ""
+
+    formats = [
+        "%Y-%m-%d",
+        "%d/%b/%y",  # 22/Aug/26
+        "%d/%b/%Y",  # 22/Aug/2026
+        "%d-%b-%y",
+        "%d-%b-%Y",
+        "%m/%d/%Y",
+        "%Y/%m/%d",
+    ]
+
+    for fmt in formats:
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+
+    dt = pd.to_datetime(s, errors="coerce")
+    if pd.isna(dt):
+        return ""
+    return dt.strftime("%Y-%m-%d")
+
+
+df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
 
 col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
 col_issue_type = pick_col(df, ["Issue Type", "Issue type", "Type"], "Issue Type")
 col_summary = pick_col(df, ["Summary"], "Summary")
-col_parent = pick_col(df, ["Parent", "Parent key"], "Parent")
+col_parent = pick_col(df, ["Parent key", "Parent", "Parent Key"], "Parent key")
 col_status = pick_col(df, ["Status"], "Status")
 col_assignee = pick_col(df, ["Assignee"], "Assignee")
 col_start = pick_col(df, ["Custom field (Start date)", "Start date", "Start Date"], "Custom field (Start date)")
 col_end = pick_col(df, ["Due date", "Due Date", "Custom field (Due date)", "End date"], "Due date")
-col_labels = pick_col(df, ["Labels"], "Labels")
+col_labels = merge_duplicate_columns(df, "Labels")
 col_priority = pick_col(df, ["Priority"], "Priority")
 
 items = {}
@@ -55,15 +97,15 @@ for _, r in df.iterrows():
     items[key] = {
         "id": key,
         "url": f"{JIRA_BASE_URL}/browse/{key}",
-        "type": str(r[col_issue_type]),
-        "summary": str(r[col_summary]),
+        "type": str(r[col_issue_type]).strip(),
+        "summary": str(r[col_summary]).strip(),
         "parent": str(r[col_parent]).strip(),
-        "status": str(r[col_status]),
-        "assignee": str(r[col_assignee]),
-        "start": str(r[col_start]),
-        "end": str(r[col_end]),
-        "labels": str(r[col_labels]),
-        "priority": str(r[col_priority]),
+        "status": str(r[col_status]).strip(),
+        "assignee": str(r[col_assignee]).strip(),
+        "start": normalize_date(r[col_start]),
+        "end": normalize_date(r[col_end]),
+        "labels": str(r[col_labels]).strip(),
+        "priority": str(r[col_priority]).strip(),
     }
 
 children = {k: [] for k in items}
@@ -90,7 +132,6 @@ def sort_key(k):
 
 for k in children:
     children[k].sort(key=sort_key)
-
 roots.sort(key=sort_key)
 
 row_data = []
@@ -101,7 +142,6 @@ def walk(key, level):
     item["level"] = level
     item["hasChildren"] = len(children[key]) > 0
     row_data.append(item)
-
     for child in children[key]:
         walk(child, level + 1)
 
@@ -126,7 +166,6 @@ body {{ margin: 0; font-family: Arial, sans-serif; font-size: 13px; }}
 #gantt {{ position: relative; min-width: 1600px; }}
 input {{ padding: 6px; width: 320px; }}
 button, select {{ padding: 6px 10px; }}
-
 .issue-cell {{ display: flex; align-items: center; gap: 6px; white-space: nowrap; }}
 .issue-key {{ color: #0052cc; font-size: 12px; min-width: 78px; text-decoration: none; font-weight: 600; }}
 .issue-key:hover {{ text-decoration: underline; }}
@@ -138,7 +177,6 @@ button, select {{ padding: 6px 10px; }}
 .toggle {{ cursor: pointer; width: 14px; display: inline-block; color: #444; }}
 .toggle-empty {{ width: 14px; display: inline-block; }}
 .dim-row {{ opacity: 0.38; }}
-
 .timeline-header {{ position: sticky; top: 0; height: 40px; background: #f7f8fa; border-bottom: 1px solid #ccc; z-index: 5; }}
 .time-label {{ position: absolute; top: 8px; font-size: 12px; color: #333; border-left: 1px solid #ccc; padding-left: 4px; height: 32px; }}
 .timeline-row {{ position: relative; height: 30px; border-bottom: 1px solid #eee; }}
@@ -156,14 +194,12 @@ button, select {{ padding: 6px 10px; }}
 </head>
 
 <body>
-
 <div id="toolbar">
     <input id="filterText" placeholder="filter: PDR, Ohmaru, Blocked, procurement..." />
     <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
     <button onclick="expandAll()">Expand all</button>
     <button onclick="collapseAll()">Collapse all</button>
-
     <select id="scaleSelect" onchange="changeScale()">
         <option value="month">Month</option>
         <option value="quarter">Quarter</option>
@@ -329,7 +365,6 @@ function getDisplayedGridRows() {{
 
 const gridOptions = {{
     rowData: buildVisibleRows(),
-
     columnDefs: [
         {{ field: "summary", headerName: "Issue", minWidth: 520, flex: 2, cellRenderer: issueRenderer, filter: true }},
         {{ field: "status", headerName: "Status", width: 125, filter: true }},
@@ -339,33 +374,14 @@ const gridOptions = {{
         {{ field: "labels", headerName: "Labels", width: 220, filter: true }},
         {{ field: "priority", headerName: "Priority", width: 110, filter: true }},
     ],
-
-    defaultColDef: {{
-        sortable: true,
-        filter: true,
-        resizable: true,
-    }},
-
+    defaultColDef: {{ sortable: true, filter: true, resizable: true }},
     getRowClass: params => {{
         if (filterText && !params.data.filterMatched) return "dim-row";
         return "";
     }},
-
-    onFilterChanged: () => {{
-        drawTimeline(getDisplayedGridRows());
-        syncVerticalScrollSetup();
-    }},
-
-    onSortChanged: () => {{
-        drawTimeline(getDisplayedGridRows());
-        syncVerticalScrollSetup();
-    }},
-
-    onModelUpdated: () => {{
-        drawTimeline(getDisplayedGridRows());
-        syncVerticalScrollSetup();
-    }},
-
+    onFilterChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
+    onSortChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
+    onModelUpdated: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
     animateRows: false,
     rowHeight: ROW_HEIGHT,
 }};
@@ -373,9 +389,7 @@ const gridOptions = {{
 const gridDiv = document.querySelector("#grid");
 const gridApi = agGrid.createGrid(gridDiv, gridOptions);
 
-if (defaultSettings.columnFilterModel) {{
-    gridApi.setFilterModel(defaultSettings.columnFilterModel);
-}}
+if (defaultSettings.columnFilterModel) gridApi.setFilterModel(defaultSettings.columnFilterModel);
 
 if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {{
     gridApi.applyColumnState({{
@@ -392,7 +406,6 @@ function syncVerticalScrollSetup() {{
     setTimeout(() => {{
         const ganttArea = document.querySelector("#gantt_area");
         const el = findGridScrollElement();
-
         if (!el || el === gridScrollEl) return;
         gridScrollEl = el;
 
@@ -423,10 +436,7 @@ function barClass(row) {{
 
 function labelStepStart(minDate) {{
     if (scaleMode === "month") return new Date(minDate.getFullYear(), minDate.getMonth(), 1);
-    if (scaleMode === "quarter") {{
-        const qMonth = Math.floor(minDate.getMonth() / 3) * 3;
-        return new Date(minDate.getFullYear(), qMonth, 1);
-    }}
+    if (scaleMode === "quarter") return new Date(minDate.getFullYear(), Math.floor(minDate.getMonth() / 3) * 3, 1);
     return new Date(minDate.getFullYear(), 0, 1);
 }}
 
@@ -442,14 +452,11 @@ function formatLabel(d) {{
     return fmtYear(d);
 }}
 
-function openJira(url) {{
-    window.open(url, "_blank");
-}}
+function openJira(url) {{ window.open(url, "_blank"); }}
 
 function drawTimeline(rows) {{
     const gantt = document.querySelector("#gantt");
     gantt.innerHTML = "";
-
     const DW = dayWidth();
 
     const dated = rows
@@ -467,10 +474,7 @@ function drawTimeline(rows) {{
     minDate = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
     maxDate = addDays(new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1), 15);
 
-    if (scaleMode === "quarter") {{
-        minDate = new Date(minDate.getFullYear(), Math.floor(minDate.getMonth() / 3) * 3, 1);
-    }}
-
+    if (scaleMode === "quarter") minDate = new Date(minDate.getFullYear(), Math.floor(minDate.getMonth() / 3) * 3, 1);
     if (scaleMode === "year") {{
         minDate = new Date(minDate.getFullYear(), 0, 1);
         maxDate = new Date(maxDate.getFullYear() + 1, 0, 1);
@@ -546,16 +550,10 @@ function drawTimeline(rows) {{
         bar.style.width = barWidth + "px";
         bar.title = `${{r.id}} ${{r.summary}}\\n${{r.start}} - ${{r.end}}\\n${{r.status}} / ${{r.assignee}}\\nDouble click to open Jira`;
 
-        const assignee = r.assignee && r.assignee !== "Unassigned"
-            ? ` / ${{r.assignee}}`
-            : "";
-
+        const assignee = r.assignee && r.assignee !== "Unassigned" ? ` / ${{r.assignee}}` : "";
         bar.innerHTML = `${{r.id}}<span class="assignee-label">${{assignee}}</span>`;
 
-        bar.addEventListener("dblclick", () => {{
-            openJira(r.url);
-        }});
-
+        bar.addEventListener("dblclick", () => openJira(r.url));
         rowDiv.appendChild(bar);
     }});
 
@@ -612,13 +610,11 @@ setTimeout(() => {{
     syncVerticalScrollSetup();
 }}, 0);
 </script>
-
 </body>
 </html>
 """
 
 Path(OUT_FILE).write_text(html, encoding="utf-8")
-
 print(f"created: {OUT_FILE}")
 webbrowser.open(Path(OUT_FILE).resolve().as_uri())
 
