@@ -23,8 +23,7 @@ DEFAULT_SETTINGS = {
 }
 
 if len(sys.argv) >= 2:
-    config_path = Path(sys.argv[1])
-    with config_path.open("r", encoding="utf-8") as f:
+    with Path(sys.argv[1]).open("r", encoding="utf-8") as f:
         DEFAULT_SETTINGS.update(json.load(f))
 
 def pick_col(df, candidates, default_name):
@@ -94,12 +93,10 @@ for _, r in df.iterrows():
     if not key:
         continue
 
-    issue_type = str(r[col_issue_type]).strip()
-
     items[key] = {
         "id": key,
         "url": f"{JIRA_BASE_URL}/browse/{key}",
-        "type": issue_type,
+        "type": str(r[col_issue_type]).strip(),
         "summary": str(r[col_summary]).strip(),
         "parent": str(r[col_parent]).strip(),
         "status": str(r[col_status]).strip(),
@@ -122,7 +119,7 @@ for key, item in items.items():
 
 type_order = {"Epic": 0, "Story": 1, "Task": 2, "Sub-task": 3, "Subtask": 3}
 
-def sort_key(k):
+def base_sort_key(k):
     x = items[k]
     return (
         type_order.get(x["type"], 9),
@@ -131,38 +128,58 @@ def sort_key(k):
     )
 
 for k in children:
-    children[k].sort(key=sort_key)
-roots.sort(key=sort_key)
+    children[k].sort(key=base_sort_key)
+roots.sort(key=base_sort_key)
 
-row_data = []
+def build_flat_rows(sort_mode="date"):
+    rows = []
 
-def walk(key, level, epic_summary="", story_summary="", subtask_summary=""):
-    item = items[key].copy()
+    def key_for(k):
+        x = items[k]
+        if sort_mode == "summary":
+            return (x["summary"].lower(), x["start"] or "9999-99-99", x["id"])
+        if sort_mode == "status":
+            return (x["status"].lower(), x["start"] or "9999-99-99", x["id"])
+        if sort_mode == "assignee":
+            return (x["assignee"].lower(), x["start"] or "9999-99-99", x["id"])
+        if sort_mode == "priority":
+            p_order = {"Highest": 0, "High": 1, "Medium": 2, "Low": 3}
+            return (p_order.get(x["priority"], 9), x["start"] or "9999-99-99", x["id"])
+        return (x["start"] or "9999-99-99", x["id"])
 
-    t = item["type"]
-    if t == "Epic":
-        epic_summary = item["summary"]
-        story_summary = ""
-        subtask_summary = ""
-    elif t == "Story":
-        story_summary = item["summary"]
-        subtask_summary = ""
-    elif t in ["Sub-task", "Subtask"]:
-        subtask_summary = item["summary"]
+    sorted_roots = sorted(roots, key=key_for)
 
-    item["level"] = level
-    item["hasChildren"] = len(children[key]) > 0
-    item["epicSummary"] = epic_summary
-    item["storySummary"] = story_summary
-    item["subtaskSummary"] = subtask_summary
+    def walk(k, level, epic_summary="", story_summary="", subtask_summary=""):
+        item = items[k].copy()
+        t = item["type"]
 
-    row_data.append(item)
+        if t == "Epic":
+            epic_summary = item["summary"]
+            story_summary = ""
+            subtask_summary = ""
+        elif t == "Story":
+            story_summary = item["summary"]
+            subtask_summary = ""
+        elif t in ["Sub-task", "Subtask"]:
+            subtask_summary = item["summary"]
 
-    for child in children[key]:
-        walk(child, level + 1, epic_summary, story_summary, subtask_summary)
+        item["level"] = level
+        item["hasChildren"] = len(children[k]) > 0
+        item["epicSummary"] = epic_summary
+        item["storySummary"] = story_summary
+        item["subtaskSummary"] = subtask_summary
 
-for r in roots:
-    walk(r, 0)
+        rows.append(item)
+
+        for child in sorted(children[k], key=key_for):
+            walk(child, level + 1, epic_summary, story_summary, subtask_summary)
+
+    for r in sorted_roots:
+        walk(r, 0)
+
+    return rows
+
+row_data = build_flat_rows(DEFAULT_SETTINGS.get("issueSortMode", "date"))
 
 html = f"""
 <!DOCTYPE html>
@@ -396,22 +413,23 @@ button, select {{
     <input id="filterText" placeholder="all: PDR, Ohmaru, Blocked..." />
 
     <span class="toolbar-label">Epic</span>
-    <input id="epicFilterText" placeholder="filter epic..." />
+    <input id="epicFilterText" placeholder="within epic..." />
 
     <span class="toolbar-label">Story</span>
-    <input id="storyFilterText" placeholder="filter story..." />
+    <input id="storyFilterText" placeholder="within story..." />
 
     <span class="toolbar-label">Sub-task</span>
-    <input id="subtaskFilterText" placeholder="filter sub-task..." />
+    <input id="subtaskFilterText" placeholder="within sub-task..." />
 
     <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
 
     <select id="issueSortSelect" onchange="changeIssueSort()">
-        <option value="date">Sort: date</option>
-        <option value="epic">Sort: epic</option>
-        <option value="story">Sort: story</option>
-        <option value="subtask">Sort: sub-task</option>
+        <option value="date">Tree sort: date</option>
+        <option value="summary">Tree sort: summary</option>
+        <option value="status">Tree sort: status</option>
+        <option value="assignee">Tree sort: assignee</option>
+        <option value="priority">Tree sort: priority</option>
     </select>
 
     <button onclick="expandAll()">Expand all</button>
@@ -431,9 +449,11 @@ button, select {{
 </div>
 
 <script>
-const allRows = {json.dumps(row_data, ensure_ascii=False)};
+const allRowsBase = {json.dumps(row_data, ensure_ascii=False)};
 const defaultSettings = {json.dumps(DEFAULT_SETTINGS, ensure_ascii=False)};
-const byId = Object.fromEntries(allRows.map(r => [r.id, r]));
+
+let allRows = allRowsBase;
+let byId = Object.fromEntries(allRows.map(r => [r.id, r]));
 
 let expanded = new Set();
 let filterText = defaultSettings.topFilter || "";
@@ -528,7 +548,7 @@ function rowMatchesAll(row, text) {{
     ].join(" ").toLowerCase().includes(text);
 }}
 
-function rowMatchesTypeFilters(row) {{
+function rowMatchesIssueTypeFilters(row) {{
     if (epicFilterText && !containsText(row.epicSummary, epicFilterText)) return false;
     if (storyFilterText && !containsText(row.storySummary, storyFilterText)) return false;
     if (subtaskFilterText && !containsText(row.subtaskSummary, subtaskFilterText)) return false;
@@ -536,7 +556,7 @@ function rowMatchesTypeFilters(row) {{
 }}
 
 function rowMatches(row) {{
-    return rowMatchesAll(row, filterText) && rowMatchesTypeFilters(row);
+    return rowMatchesAll(row, filterText) && rowMatchesIssueTypeFilters(row);
 }}
 
 function includeAncestors(ids) {{
@@ -562,19 +582,39 @@ function isVisibleByExpand(row, allowedIds) {{
     return true;
 }}
 
-function sortRows(rows) {{
-    const copy = [...rows];
+function sortFlatTreeRows(rows, mode) {{
+    // 親子関係を壊さないように、同じ親を持つ兄弟だけ並べ替える。
+    const map = Object.fromEntries(rows.map(r => [r.id, r]));
+    const childMap = {{}};
+    const rootRows = [];
 
-    function val(r) {{
-        if (issueSortMode === "epic") return r.epicSummary || "";
-        if (issueSortMode === "story") return r.storySummary || "";
-        if (issueSortMode === "subtask") return r.subtaskSummary || "";
+    rows.forEach(r => {{
+        if (!childMap[r.id]) childMap[r.id] = [];
+    }});
+
+    rows.forEach(r => {{
+        if (r.parent && map[r.parent]) {{
+            if (!childMap[r.parent]) childMap[r.parent] = [];
+            childMap[r.parent].push(r);
+        }} else {{
+            rootRows.push(r);
+        }}
+    }});
+
+    function keyValue(r) {{
+        if (mode === "summary") return (r.summary || "").toLowerCase();
+        if (mode === "status") return (r.status || "").toLowerCase();
+        if (mode === "assignee") return (r.assignee || "").toLowerCase();
+        if (mode === "priority") {{
+            const order = {{ "Highest": "0", "High": "1", "Medium": "2", "Low": "3" }};
+            return order[r.priority] || "9";
+        }}
         return r.start || "9999-99-99";
     }}
 
-    copy.sort((a, b) => {{
-        const av = val(a);
-        const bv = val(b);
+    function cmp(a, b) {{
+        const av = keyValue(a);
+        const bv = keyValue(b);
         if (av < bv) return -1;
         if (av > bv) return 1;
 
@@ -582,9 +622,18 @@ function sortRows(rows) {{
         if ((a.start || "") > (b.start || "")) return 1;
 
         return a.id.localeCompare(b.id);
-    }});
+    }}
 
-    return copy;
+    function walk(r, out) {{
+        out.push(r);
+        const kids = (childMap[r.id] || []).sort(cmp);
+        kids.forEach(k => walk(k, out));
+    }}
+
+    const sortedRoots = rootRows.sort(cmp);
+    const out = [];
+    sortedRoots.forEach(r => walk(r, out));
+    return out;
 }}
 
 function buildVisibleRows() {{
@@ -612,7 +661,7 @@ function buildVisibleRows() {{
             filterMatched: !anyFilter || matchedSet.has(r.id)
         }}));
 
-    return sortRows(rows);
+    return sortFlatTreeRows(rows, issueSortMode);
 }}
 
 function typeBadgeClass(type) {{
@@ -657,9 +706,7 @@ function selectIssue(id, scrollIntoView=false) {{
     gridApi.forEachNode(node => {{
         if (node.data && node.data.id === id) {{
             node.setSelected(true);
-            if (scrollIntoView) {{
-                gridApi.ensureNodeVisible(node, "middle");
-            }}
+            if (scrollIntoView) gridApi.ensureNodeVisible(node, "middle");
         }} else {{
             node.setSelected(false);
         }}
@@ -675,14 +722,18 @@ const gridOptions = {{
     rowHeight: ROW_HEIGHT,
     rowSelection: "single",
     suppressRowClickSelection: false,
-
     getRowId: params => params.data.id,
 
     columnDefs: [
-        {{ field: "summary", headerName: "Issue", minWidth: 520, flex: 2, cellRenderer: issueRenderer, filter: true }},
-        {{ field: "epicSummary", headerName: "Epic", width: 180, filter: true }},
-        {{ field: "storySummary", headerName: "Story", width: 180, filter: true }},
-        {{ field: "subtaskSummary", headerName: "Sub-task", width: 160, filter: true }},
+        {{
+            field: "summary",
+            headerName: "Issue",
+            minWidth: 520,
+            flex: 2,
+            cellRenderer: issueRenderer,
+            sortable: false,
+            filter: true
+        }},
         {{ field: "status", headerName: "Status", width: 125, filter: true }},
         {{ field: "assignee", headerName: "Assignee", width: 115, filter: true }},
         {{ field: "start", headerName: "Start", width: 105, filter: true }},
