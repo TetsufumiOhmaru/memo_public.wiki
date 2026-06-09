@@ -6,13 +6,17 @@ import webbrowser
 from pathlib import Path
 from datetime import datetime
 
-CSV_FILE = "jira_timeline_test_data_v2.csv"
+CSV_FILE = "Jira.csv"
 OUT_FILE = "jira_timeline.html"
 JIRA_BASE_URL = "https://iiiiii-jira.atlassian.net"
 
 DEFAULT_SETTINGS = {
     "topFilter": "",
+    "epicFilter": "",
+    "storyFilter": "",
+    "subtaskFilter": "",
     "scaleMode": "month",
+    "issueSortMode": "date",
     "expanded": "all",
     "columnFilterModel": {},
     "sortModel": []
@@ -23,14 +27,12 @@ if len(sys.argv) >= 2:
     with config_path.open("r", encoding="utf-8") as f:
         DEFAULT_SETTINGS.update(json.load(f))
 
-
 def pick_col(df, candidates, default_name):
     for c in candidates:
         if c in df.columns:
             return c
     df[default_name] = ""
     return default_name
-
 
 def merge_duplicate_columns(df, base_name):
     cols = [c for c in df.columns if c == base_name or c.startswith(base_name + ".")]
@@ -40,12 +42,11 @@ def merge_duplicate_columns(df, base_name):
 
     df[base_name + "_merged"] = (
         df[cols]
-            .fillna("")
-            .astype(str)
-            .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
+        .fillna("")
+        .astype(str)
+        .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
     )
     return base_name + "_merged"
-
 
 def normalize_date(x):
     s = str(x).strip()
@@ -54,8 +55,8 @@ def normalize_date(x):
 
     formats = [
         "%Y-%m-%d",
-        "%d/%b/%y",  # 22/Aug/26
-        "%d/%b/%Y",  # 22/Aug/2026
+        "%d/%b/%y",
+        "%d/%b/%Y",
         "%d-%b-%y",
         "%d-%b-%Y",
         "%m/%d/%Y",
@@ -72,7 +73,6 @@ def normalize_date(x):
     if pd.isna(dt):
         return ""
     return dt.strftime("%Y-%m-%d")
-
 
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
 
@@ -94,10 +94,12 @@ for _, r in df.iterrows():
     if not key:
         continue
 
+    issue_type = str(r[col_issue_type]).strip()
+
     items[key] = {
         "id": key,
         "url": f"{JIRA_BASE_URL}/browse/{key}",
-        "type": str(r[col_issue_type]).strip(),
+        "type": issue_type,
         "summary": str(r[col_summary]).strip(),
         "parent": str(r[col_parent]).strip(),
         "status": str(r[col_status]).strip(),
@@ -118,8 +120,7 @@ for key, item in items.items():
     else:
         roots.append(key)
 
-type_order = {"Epic": 0, "Story": 1, "Task": 2, "Sub-task": 3}
-
+type_order = {"Epic": 0, "Story": 1, "Task": 2, "Sub-task": 3, "Subtask": 3}
 
 def sort_key(k):
     x = items[k]
@@ -129,22 +130,36 @@ def sort_key(k):
         x["id"],
     )
 
-
 for k in children:
     children[k].sort(key=sort_key)
 roots.sort(key=sort_key)
 
 row_data = []
 
-
-def walk(key, level):
+def walk(key, level, epic_summary="", story_summary="", subtask_summary=""):
     item = items[key].copy()
+
+    t = item["type"]
+    if t == "Epic":
+        epic_summary = item["summary"]
+        story_summary = ""
+        subtask_summary = ""
+    elif t == "Story":
+        story_summary = item["summary"]
+        subtask_summary = ""
+    elif t in ["Sub-task", "Subtask"]:
+        subtask_summary = item["summary"]
+
     item["level"] = level
     item["hasChildren"] = len(children[key]) > 0
-    row_data.append(item)
-    for child in children[key]:
-        walk(child, level + 1)
+    item["epicSummary"] = epic_summary
+    item["storySummary"] = story_summary
+    item["subtaskSummary"] = subtask_summary
 
+    row_data.append(item)
+
+    for child in children[key]:
+        walk(child, level + 1, epic_summary, story_summary, subtask_summary)
 
 for r in roots:
     walk(r, 0)
@@ -155,52 +170,255 @@ html = f"""
 <head>
 <meta charset="utf-8">
 <title>Jira Timeline Viewer</title>
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community/styles/ag-grid.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community/styles/ag-theme-quartz.css">
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
 
 <style>
-body {{ margin: 0; font-family: Arial, sans-serif; font-size: 13px; }}
-#toolbar {{ height: 48px; display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid #ccc; }}
-#main {{ display: flex; height: calc(100vh - 49px); }}
-#grid {{ width: 52%; height: 100%; }}
-#gantt_area {{ width: 48%; height: 100%; overflow: auto; border-left: 1px solid #ccc; position: relative; }}
-#gantt {{ position: relative; min-width: 1600px; }}
-input {{ padding: 6px; width: 320px; }}
-button, select {{ padding: 6px 10px; }}
-.issue-cell {{ display: flex; align-items: center; gap: 6px; white-space: nowrap; }}
-.issue-key {{ color: #0052cc; font-size: 12px; min-width: 78px; text-decoration: none; font-weight: 600; }}
-.issue-key:hover {{ text-decoration: underline; }}
-.badge {{ font-size: 11px; padding: 2px 5px; border-radius: 4px; background: #eee; }}
+:root {{
+    --row-height: 30px;
+    --header-height: 40px;
+}}
+
+body {{
+    margin: 0;
+    font-family: Arial, sans-serif;
+    font-size: 13px;
+}}
+
+#toolbar {{
+    height: 84px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 6px 10px;
+    border-bottom: 1px solid #ccc;
+    flex-wrap: wrap;
+    box-sizing: border-box;
+}}
+
+#main {{
+    display: flex;
+    height: calc(100vh - 84px);
+}}
+
+#grid {{
+    width: 54%;
+    height: 100%;
+}}
+
+#gantt_area {{
+    width: 46%;
+    height: 100%;
+    overflow: auto;
+    border-left: 1px solid #ccc;
+    position: relative;
+    box-sizing: border-box;
+}}
+
+#gantt {{
+    position: relative;
+    min-width: 900px;
+}}
+
+input {{
+    padding: 6px;
+    width: 220px;
+}}
+
+button, select {{
+    padding: 6px 10px;
+}}
+
+.ag-theme-quartz {{
+    --ag-header-height: var(--header-height);
+    --ag-row-height: var(--row-height);
+    --ag-list-item-height: 24px;
+    --ag-font-size: 13px;
+}}
+
+.issue-cell {{
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    height: var(--row-height);
+    line-height: var(--row-height);
+}}
+
+.issue-key {{
+    color: #0052cc;
+    font-size: 12px;
+    min-width: 78px;
+    text-decoration: none;
+    font-weight: 600;
+}}
+
+.issue-key:hover {{
+    text-decoration: underline;
+}}
+
+.badge {{
+    font-size: 11px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: #eee;
+    line-height: 14px;
+}}
+
 .badge-epic {{ background: #d8c7ff; }}
 .badge-story {{ background: #cce5ff; }}
 .badge-sub {{ background: #e2f0d9; }}
-.summary {{ overflow: hidden; text-overflow: ellipsis; }}
-.toggle {{ cursor: pointer; width: 14px; display: inline-block; color: #444; }}
-.toggle-empty {{ width: 14px; display: inline-block; }}
-.dim-row {{ opacity: 0.38; }}
-.timeline-header {{ position: sticky; top: 0; height: 40px; background: #f7f8fa; border-bottom: 1px solid #ccc; z-index: 5; }}
-.time-label {{ position: absolute; top: 8px; font-size: 12px; color: #333; border-left: 1px solid #ccc; padding-left: 4px; height: 32px; }}
-.timeline-row {{ position: relative; height: 30px; border-bottom: 1px solid #eee; }}
-.timeline-row.dim {{ opacity: 0.38; }}
-.timeline-bar {{ position: absolute; top: 5px; height: 20px; border-radius: 4px; background: #4c78a8; color: white; font-size: 10px; line-height: 20px; padding-left: 5px; overflow: hidden; white-space: nowrap; cursor: pointer; }}
-.timeline-bar:hover {{ outline: 2px solid rgba(0,0,0,0.25); }}
+
+.summary {{
+    overflow: hidden;
+    text-overflow: ellipsis;
+}}
+
+.toggle {{
+    cursor: pointer;
+    width: 14px;
+    display: inline-block;
+    color: #444;
+}}
+
+.toggle-empty {{
+    width: 14px;
+    display: inline-block;
+}}
+
+.dim-row {{
+    opacity: 0.38;
+}}
+
+.selected-grid-row {{
+    background: #fff3bf !important;
+}}
+
+.timeline-header {{
+    position: sticky;
+    top: 0;
+    height: var(--header-height);
+    background: #f7f8fa;
+    border-bottom: 1px solid #ccc;
+    z-index: 10;
+    box-sizing: border-box;
+}}
+
+.time-label {{
+    position: absolute;
+    top: 8px;
+    font-size: 12px;
+    color: #333;
+    border-left: 1px solid #ccc;
+    padding-left: 4px;
+    height: 32px;
+    box-sizing: border-box;
+}}
+
+.timeline-row {{
+    position: absolute;
+    height: var(--row-height);
+    border-bottom: 1px solid #eee;
+    box-sizing: border-box;
+}}
+
+.timeline-row.dim {{
+    opacity: 0.38;
+}}
+
+.timeline-row.selected-timeline-row {{
+    background: #fff3bf;
+}}
+
+.timeline-bar {{
+    position: absolute;
+    top: 5px;
+    height: 20px;
+    border-radius: 4px;
+    background: #4c78a8;
+    color: white;
+    font-size: 10px;
+    line-height: 20px;
+    padding-left: 5px;
+    overflow: hidden;
+    white-space: nowrap;
+    cursor: pointer;
+    box-sizing: border-box;
+}}
+
+.timeline-bar:hover {{
+    outline: 2px solid rgba(0,0,0,0.25);
+}}
+
+.timeline-bar.selected-bar {{
+    outline: 3px solid #ffab00;
+    box-shadow: 0 0 0 2px rgba(255, 171, 0, 0.25);
+}}
+
 .timeline-bar.epic {{ background: #7e57c2; }}
 .timeline-bar.story {{ background: #2f80ed; }}
 .timeline-bar.sub {{ background: #43a047; }}
 .timeline-bar.blocked {{ background: #d35400; }}
-.today-line {{ position: absolute; top: 0; bottom: 0; width: 2px; background: red; z-index: 4; }}
-.weekend {{ position: absolute; top: 40px; bottom: 0; background: rgba(0,0,0,0.035); }}
-.assignee-label {{ font-size: 10px; opacity: 0.9; }}
+
+.today-line {{
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: red;
+    z-index: 4;
+}}
+
+.weekend {{
+    position: absolute;
+    top: var(--header-height);
+    bottom: 0;
+    background: rgba(0,0,0,0.035);
+}}
+
+.assignee-label {{
+    font-size: 10px;
+    opacity: 0.9;
+}}
+
+.toolbar-label {{
+    font-size: 12px;
+    color: #555;
+}}
 </style>
 </head>
 
 <body>
 <div id="toolbar">
-    <input id="filterText" placeholder="filter: PDR, Ohmaru, Blocked, procurement..." />
+    <span class="toolbar-label">All</span>
+    <input id="filterText" placeholder="all: PDR, Ohmaru, Blocked..." />
+
+    <span class="toolbar-label">Epic</span>
+    <input id="epicFilterText" placeholder="filter epic..." />
+
+    <span class="toolbar-label">Story</span>
+    <input id="storyFilterText" placeholder="filter story..." />
+
+    <span class="toolbar-label">Sub-task</span>
+    <input id="subtaskFilterText" placeholder="filter sub-task..." />
+
     <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
+
+    <select id="issueSortSelect" onchange="changeIssueSort()">
+        <option value="date">Sort: date</option>
+        <option value="epic">Sort: epic</option>
+        <option value="story">Sort: story</option>
+        <option value="subtask">Sort: sub-task</option>
+    </select>
+
     <button onclick="expandAll()">Expand all</button>
     <button onclick="collapseAll()">Collapse all</button>
+
     <select id="scaleSelect" onchange="changeScale()">
+        <option value="week">Week</option>
         <option value="month">Month</option>
         <option value="quarter">Quarter</option>
         <option value="year">Year</option>
@@ -219,7 +437,13 @@ const byId = Object.fromEntries(allRows.map(r => [r.id, r]));
 
 let expanded = new Set();
 let filterText = defaultSettings.topFilter || "";
+let epicFilterText = defaultSettings.epicFilter || "";
+let storyFilterText = defaultSettings.storyFilter || "";
+let subtaskFilterText = defaultSettings.subtaskFilter || "";
 let scaleMode = defaultSettings.scaleMode || "month";
+let issueSortMode = defaultSettings.issueSortMode || "date";
+let selectedId = null;
+
 let syncLock = false;
 let gridScrollEl = null;
 
@@ -233,13 +457,18 @@ if (defaultSettings.expanded === "all") {{
 }}
 
 document.querySelector("#filterText").value = filterText;
+document.querySelector("#epicFilterText").value = epicFilterText;
+document.querySelector("#storyFilterText").value = storyFilterText;
+document.querySelector("#subtaskFilterText").value = subtaskFilterText;
 document.querySelector("#scaleSelect").value = scaleMode;
+document.querySelector("#issueSortSelect").value = issueSortMode;
 
 function dayWidth() {{
-    if (scaleMode === "month") return 18;
-    if (scaleMode === "quarter") return 7;
-    if (scaleMode === "year") return 2.5;
-    return 18;
+    if (scaleMode === "week") return 10;
+    if (scaleMode === "month") return 3.5;
+    if (scaleMode === "quarter") return 1.4;
+    if (scaleMode === "year") return 0.45;
+    return 3.5;
 }}
 
 function parseDate(s) {{
@@ -259,8 +488,20 @@ function addDays(d, n) {{
     return x;
 }}
 
+function startOfWeek(d) {{
+    const x = new Date(d);
+    const day = x.getDay();
+    const diff = day === 0 ? -6 : 1 - day;
+    x.setDate(x.getDate() + diff);
+    return new Date(x.getFullYear(), x.getMonth(), x.getDate());
+}}
+
 function fmtMonth(d) {{
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+}}
+
+function fmtWeek(d) {{
+    return fmtMonth(d) + "/" + String(d.getDate()).padStart(2, "0");
 }}
 
 function fmtQuarter(d) {{
@@ -272,13 +513,30 @@ function fmtYear(d) {{
     return String(d.getFullYear());
 }}
 
-function rowMatches(row, text) {{
+function containsText(value, text) {{
+    if (!text) return true;
+    return String(value || "").toLowerCase().includes(text.toLowerCase());
+}}
+
+function rowMatchesAll(row, text) {{
     if (!text) return true;
     text = text.toLowerCase();
     return [
         row.id, row.type, row.summary, row.status,
-        row.assignee, row.labels, row.priority
+        row.assignee, row.labels, row.priority,
+        row.epicSummary, row.storySummary, row.subtaskSummary
     ].join(" ").toLowerCase().includes(text);
+}}
+
+function rowMatchesTypeFilters(row) {{
+    if (epicFilterText && !containsText(row.epicSummary, epicFilterText)) return false;
+    if (storyFilterText && !containsText(row.storySummary, storyFilterText)) return false;
+    if (subtaskFilterText && !containsText(row.subtaskSummary, subtaskFilterText)) return false;
+    return true;
+}}
+
+function rowMatches(row) {{
+    return rowMatchesAll(row, filterText) && rowMatchesTypeFilters(row);
 }}
 
 function includeAncestors(ids) {{
@@ -304,12 +562,40 @@ function isVisibleByExpand(row, allowedIds) {{
     return true;
 }}
 
+function sortRows(rows) {{
+    const copy = [...rows];
+
+    function val(r) {{
+        if (issueSortMode === "epic") return r.epicSummary || "";
+        if (issueSortMode === "story") return r.storySummary || "";
+        if (issueSortMode === "subtask") return r.subtaskSummary || "";
+        return r.start || "9999-99-99";
+    }}
+
+    copy.sort((a, b) => {{
+        const av = val(a);
+        const bv = val(b);
+        if (av < bv) return -1;
+        if (av > bv) return 1;
+
+        if ((a.start || "") < (b.start || "")) return -1;
+        if ((a.start || "") > (b.start || "")) return 1;
+
+        return a.id.localeCompare(b.id);
+    }});
+
+    return copy;
+}}
+
 function buildVisibleRows() {{
     let allowedIds = null;
     let matchedSet = null;
 
-    if (filterText) {{
-        const matchedIds = allRows.filter(r => rowMatches(r, filterText)).map(r => r.id);
+    const anyFilter =
+        filterText || epicFilterText || storyFilterText || subtaskFilterText;
+
+    if (anyFilter) {{
+        const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
         matchedSet = new Set(matchedIds);
         allowedIds = includeAncestors(matchedIds);
 
@@ -319,18 +605,20 @@ function buildVisibleRows() {{
         }}
     }}
 
-    return allRows
+    let rows = allRows
         .filter(r => isVisibleByExpand(r, allowedIds))
         .map(r => ({{
             ...r,
-            filterMatched: !filterText || matchedSet.has(r.id)
+            filterMatched: !anyFilter || matchedSet.has(r.id)
         }}));
+
+    return sortRows(rows);
 }}
 
 function typeBadgeClass(type) {{
     if (type === "Epic") return "badge badge-epic";
     if (type === "Story") return "badge badge-story";
-    if (type === "Sub-task") return "badge badge-sub";
+    if (type === "Sub-task" || type === "Subtask") return "badge badge-sub";
     return "badge";
 }}
 
@@ -363,10 +651,38 @@ function getDisplayedGridRows() {{
     return rows;
 }}
 
+function selectIssue(id, scrollIntoView=false) {{
+    selectedId = id;
+
+    gridApi.forEachNode(node => {{
+        if (node.data && node.data.id === id) {{
+            node.setSelected(true);
+            if (scrollIntoView) {{
+                gridApi.ensureNodeVisible(node, "middle");
+            }}
+        }} else {{
+            node.setSelected(false);
+        }}
+    }});
+
+    gridApi.redrawRows();
+    drawTimeline(getDisplayedGridRows());
+}}
+
 const gridOptions = {{
     rowData: buildVisibleRows(),
+    headerHeight: HEADER_HEIGHT,
+    rowHeight: ROW_HEIGHT,
+    rowSelection: "single",
+    suppressRowClickSelection: false,
+
+    getRowId: params => params.data.id,
+
     columnDefs: [
         {{ field: "summary", headerName: "Issue", minWidth: 520, flex: 2, cellRenderer: issueRenderer, filter: true }},
+        {{ field: "epicSummary", headerName: "Epic", width: 180, filter: true }},
+        {{ field: "storySummary", headerName: "Story", width: 180, filter: true }},
+        {{ field: "subtaskSummary", headerName: "Sub-task", width: 160, filter: true }},
         {{ field: "status", headerName: "Status", width: 125, filter: true }},
         {{ field: "assignee", headerName: "Assignee", width: 115, filter: true }},
         {{ field: "start", headerName: "Start", width: 105, filter: true }},
@@ -374,16 +690,43 @@ const gridOptions = {{
         {{ field: "labels", headerName: "Labels", width: 220, filter: true }},
         {{ field: "priority", headerName: "Priority", width: 110, filter: true }},
     ],
-    defaultColDef: {{ sortable: true, filter: true, resizable: true }},
-    getRowClass: params => {{
-        if (filterText && !params.data.filterMatched) return "dim-row";
-        return "";
+
+    defaultColDef: {{
+        sortable: true,
+        filter: true,
+        resizable: true,
     }},
-    onFilterChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
-    onSortChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
-    onModelUpdated: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
+
+    getRowClass: params => {{
+        const classes = [];
+        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
+
+        if (anyFilter && !params.data.filterMatched) classes.push("dim-row");
+        if (params.data && params.data.id === selectedId) classes.push("selected-grid-row");
+
+        return classes;
+    }},
+
+    onRowClicked: event => {{
+        if (event.data) selectIssue(event.data.id, false);
+    }},
+
+    onFilterChanged: () => {{
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    }},
+
+    onSortChanged: () => {{
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    }},
+
+    onModelUpdated: () => {{
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    }},
+
     animateRows: false,
-    rowHeight: ROW_HEIGHT,
 }};
 
 const gridDiv = document.querySelector("#grid");
@@ -429,30 +772,36 @@ function barClass(row) {{
     let cls = "timeline-bar";
     if (row.type === "Epic") cls += " epic";
     else if (row.type === "Story") cls += " story";
-    else if (row.type === "Sub-task") cls += " sub";
+    else if (row.type === "Sub-task" || row.type === "Subtask") cls += " sub";
     if (row.status === "Blocked") cls += " blocked";
+    if (row.id === selectedId) cls += " selected-bar";
     return cls;
 }}
 
 function labelStepStart(minDate) {{
+    if (scaleMode === "week") return startOfWeek(minDate);
     if (scaleMode === "month") return new Date(minDate.getFullYear(), minDate.getMonth(), 1);
     if (scaleMode === "quarter") return new Date(minDate.getFullYear(), Math.floor(minDate.getMonth() / 3) * 3, 1);
     return new Date(minDate.getFullYear(), 0, 1);
 }}
 
 function nextLabelDate(d) {{
+    if (scaleMode === "week") return addDays(d, 7);
     if (scaleMode === "month") return new Date(d.getFullYear(), d.getMonth() + 1, 1);
     if (scaleMode === "quarter") return new Date(d.getFullYear(), d.getMonth() + 3, 1);
     return new Date(d.getFullYear() + 1, 0, 1);
 }}
 
 function formatLabel(d) {{
+    if (scaleMode === "week") return fmtWeek(d);
     if (scaleMode === "month") return fmtMonth(d);
     if (scaleMode === "quarter") return fmtQuarter(d);
     return fmtYear(d);
 }}
 
-function openJira(url) {{ window.open(url, "_blank"); }}
+function openJira(url) {{
+    window.open(url, "_blank");
+}}
 
 function drawTimeline(rows) {{
     const gantt = document.querySelector("#gantt");
@@ -471,17 +820,16 @@ function drawTimeline(rows) {{
     let minDate = new Date(Math.min(...dated.map(r => r.s)));
     let maxDate = new Date(Math.max(...dated.map(r => r.e)));
 
-    minDate = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+    minDate = labelStepStart(minDate);
     maxDate = addDays(new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1), 15);
 
-    if (scaleMode === "quarter") minDate = new Date(minDate.getFullYear(), Math.floor(minDate.getMonth() / 3) * 3, 1);
     if (scaleMode === "year") {{
         minDate = new Date(minDate.getFullYear(), 0, 1);
         maxDate = new Date(maxDate.getFullYear() + 1, 0, 1);
     }}
 
     const totalDays = daysBetween(minDate, maxDate) + 1;
-    const width = totalDays * DW;
+    const width = Math.max(totalDays * DW, 900);
     const height = HEADER_HEIGHT + rows.length * ROW_HEIGHT;
 
     gantt.style.width = width + "px";
@@ -504,7 +852,7 @@ function drawTimeline(rows) {{
         curLabel = nextLabelDate(curLabel);
     }}
 
-    if (scaleMode === "month") {{
+    if (scaleMode === "week") {{
         for (let i = 0; i < totalDays; i++) {{
             const d = addDays(minDate, i);
             if (d.getDay() === 0 || d.getDay() === 6) {{
@@ -530,11 +878,21 @@ function drawTimeline(rows) {{
 
     rows.forEach((r, idx) => {{
         const rowDiv = document.createElement("div");
-        rowDiv.className = "timeline-row" + ((filterText && !r.filterMatched) ? " dim" : "");
-        rowDiv.style.position = "absolute";
+        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
+
+        rowDiv.className =
+            "timeline-row"
+            + ((anyFilter && !r.filterMatched) ? " dim" : "")
+            + ((r.id === selectedId) ? " selected-timeline-row" : "");
+
         rowDiv.style.left = "0px";
         rowDiv.style.top = (HEADER_HEIGHT + idx * ROW_HEIGHT) + "px";
         rowDiv.style.width = width + "px";
+
+        rowDiv.addEventListener("click", () => {{
+            selectIssue(r.id, true);
+        }});
+
         gantt.appendChild(rowDiv);
 
         const s = parseDate(r.start);
@@ -553,7 +911,16 @@ function drawTimeline(rows) {{
         const assignee = r.assignee && r.assignee !== "Unassigned" ? ` / ${{r.assignee}}` : "";
         bar.innerHTML = `${{r.id}}<span class="assignee-label">${{assignee}}</span>`;
 
-        bar.addEventListener("dblclick", () => openJira(r.url));
+        bar.addEventListener("click", e => {{
+            e.stopPropagation();
+            selectIssue(r.id, true);
+        }});
+
+        bar.addEventListener("dblclick", e => {{
+            e.stopPropagation();
+            openJira(r.url);
+        }});
+
         rowDiv.appendChild(bar);
     }});
 
@@ -563,7 +930,15 @@ function drawTimeline(rows) {{
 function refresh() {{
     const rows = buildVisibleRows();
     gridApi.setGridOption("rowData", rows);
-    setTimeout(() => drawTimeline(getDisplayedGridRows()), 0);
+
+    setTimeout(() => {{
+        if (selectedId) {{
+            gridApi.forEachNode(node => {{
+                if (node.data && node.data.id === selectedId) node.setSelected(true);
+            }});
+        }}
+        drawTimeline(getDisplayedGridRows());
+    }}, 0);
 }}
 
 function toggleRow(id) {{
@@ -574,12 +949,23 @@ function toggleRow(id) {{
 
 function applyFilter() {{
     filterText = document.querySelector("#filterText").value.trim();
+    epicFilterText = document.querySelector("#epicFilterText").value.trim();
+    storyFilterText = document.querySelector("#storyFilterText").value.trim();
+    subtaskFilterText = document.querySelector("#subtaskFilterText").value.trim();
     refresh();
 }}
 
 function clearFilter() {{
     filterText = "";
+    epicFilterText = "";
+    storyFilterText = "";
+    subtaskFilterText = "";
+
     document.querySelector("#filterText").value = "";
+    document.querySelector("#epicFilterText").value = "";
+    document.querySelector("#storyFilterText").value = "";
+    document.querySelector("#subtaskFilterText").value = "";
+
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
     gridApi.setFilterModel(null);
     gridApi.onFilterChanged();
@@ -601,8 +987,15 @@ function changeScale() {{
     drawTimeline(getDisplayedGridRows());
 }}
 
-document.querySelector("#filterText").addEventListener("keydown", e => {{
-    if (e.key === "Enter") applyFilter();
+function changeIssueSort() {{
+    issueSortMode = document.querySelector("#issueSortSelect").value;
+    refresh();
+}}
+
+["filterText", "epicFilterText", "storyFilterText", "subtaskFilterText"].forEach(id => {{
+    document.querySelector("#" + id).addEventListener("keydown", e => {{
+        if (e.key === "Enter") applyFilter();
+    }});
 }});
 
 setTimeout(() => {{
@@ -617,5 +1010,4 @@ setTimeout(() => {{
 Path(OUT_FILE).write_text(html, encoding="utf-8")
 print(f"created: {OUT_FILE}")
 webbrowser.open(Path(OUT_FILE).resolve().as_uri())
-
 ```
