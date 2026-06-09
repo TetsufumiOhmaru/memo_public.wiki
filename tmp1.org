@@ -22,7 +22,15 @@ DEFAULT_SETTINGS = {
     "expanded": "all",
     "expandedIds": [],
     "columnFilterModel": {},
-    "sortModel": []
+    "sortModel": [],
+    "visibleColumns": {
+        "status": True,
+        "assignee": True,
+        "start": True,
+        "end": True,
+        "labels": False,
+        "priority": False
+    }
 }
 
 if len(sys.argv) >= 2:
@@ -294,12 +302,12 @@ body {{
 }}
 
 #grid {{
-    width: 64%;
+    width: 48%;
     height: 100%;
 }}
 
 #gantt_area {{
-    width: 36%;
+    width: 52%;
     height: 100%;
     overflow: auto;
     border-left: 1px solid #ccc;
@@ -314,7 +322,7 @@ body {{
 
 input {{
     padding: 3px 5px;
-    width: 96px;
+    width: 92px;
     font-size: 11px;
 }}
 
@@ -341,7 +349,7 @@ button, select {{
 .issue-key {{
     color: #0052cc;
     font-size: 11px;
-    min-width: 68px;
+    min-width: 62px;
     text-decoration: none;
     font-weight: 600;
 }}
@@ -562,6 +570,26 @@ button, select {{
     font-size: 11px;
 }}
 
+#columnsMenu {{
+    display: none;
+    position: fixed;
+    top: 56px;
+    left: 8px;
+    z-index: 900;
+    background: white;
+    border: 1px solid #bbb;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+}}
+
+#columnsMenu label {{
+    display: block;
+    margin: 4px 0;
+    white-space: nowrap;
+}}
+
 #descModalBackdrop {{
     display: none;
     position: fixed;
@@ -620,6 +648,7 @@ button, select {{
 
     <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
+    <button onclick="toggleColumnsMenu()">Cols</button>
 
     <select id="issueSortSelect" onchange="changeIssueSort()">
         <option value="date">Sort: date</option>
@@ -647,6 +676,15 @@ button, select {{
 
     <button onclick="saveSettings()">Save</button>
     <span id="saveStatus"></span>
+</div>
+
+<div id="columnsMenu">
+    <label><input type="checkbox" id="col_status" onchange="applyColumnVisibility()"> Status</label>
+    <label><input type="checkbox" id="col_assignee" onchange="applyColumnVisibility()"> Assignee</label>
+    <label><input type="checkbox" id="col_start" onchange="applyColumnVisibility()"> Start</label>
+    <label><input type="checkbox" id="col_end" onchange="applyColumnVisibility()"> Due</label>
+    <label><input type="checkbox" id="col_labels" onchange="applyColumnVisibility()"> Labels</label>
+    <label><input type="checkbox" id="col_priority" onchange="applyColumnVisibility()"> Priority</label>
 </div>
 
 <div id="main">
@@ -680,6 +718,15 @@ let scaleMode = defaultSettings.scaleMode || "month";
 let viewMode = defaultSettings.viewMode || "both";
 let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
+
+let visibleColumns = defaultSettings.visibleColumns || {{
+    status: true,
+    assignee: true,
+    start: true,
+    end: true,
+    labels: false,
+    priority: false
+}};
 
 let syncLock = false;
 let gridScrollEl = null;
@@ -982,18 +1029,18 @@ const gridOptions = {{
         {{
             field: "summary",
             headerName: "Issue",
-            minWidth: 420,
+            minWidth: 330,
             flex: 2,
             cellRenderer: issueRenderer,
             sortable: false,
             filter: true
         }},
-        {{ field: "status", headerName: "Status", width: 96, filter: true }},
-        {{ field: "assignee", headerName: "Assignee", width: 92, filter: true }},
-        {{ field: "start", headerName: "Start", width: 86, filter: true }},
-        {{ field: "end", headerName: "Due", width: 86, filter: true }},
-        {{ field: "labels", headerName: "Labels", width: 150, filter: true }},
-        {{ field: "priority", headerName: "Prio", width: 75, filter: true }}
+        {{ field: "status", headerName: "Status", width: 82, filter: true }},
+        {{ field: "assignee", headerName: "Assignee", width: 84, filter: true }},
+        {{ field: "start", headerName: "Start", width: 78, filter: true }},
+        {{ field: "end", headerName: "Due", width: 78, filter: true }},
+        {{ field: "labels", headerName: "Labels", width: 125, filter: true }},
+        {{ field: "priority", headerName: "Prio", width: 65, filter: true }}
     ],
 
     defaultColDef: {{
@@ -1046,6 +1093,34 @@ if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {{
         state: defaultSettings.sortModel,
         defaultState: {{ sort: null }}
     }});
+}}
+
+function initColumnMenu() {{
+    ["status", "assignee", "start", "end", "labels", "priority"].forEach(col => {{
+        const el = document.querySelector("#col_" + col);
+        if (el) el.checked = visibleColumns[col] !== false;
+    }});
+}}
+
+function applyColumnVisibility() {{
+    ["status", "assignee", "start", "end", "labels", "priority"].forEach(col => {{
+        const el = document.querySelector("#col_" + col);
+        if (!el) return;
+
+        visibleColumns[col] = el.checked;
+
+        gridApi.setColumnsVisible([col], el.checked);
+    }});
+
+    setTimeout(() => {{
+        gridApi.sizeColumnsToFit();
+        drawTimeline(getDisplayedGridRows());
+    }}, 0);
+}}
+
+function toggleColumnsMenu() {{
+    const menu = document.querySelector("#columnsMenu");
+    menu.style.display = menu.style.display === "block" ? "none" : "block";
 }}
 
 function findGridScrollElement() {{
@@ -1387,9 +1462,9 @@ function changeViewMode() {{
         ganttArea.style.width = "100%";
     }} else {{
         grid.style.display = "block";
-        grid.style.width = "64%";
+        grid.style.width = "48%";
         ganttArea.style.display = "block";
-        ganttArea.style.width = "36%";
+        ganttArea.style.width = "52%";
     }}
 
     setTimeout(() => {{
@@ -1414,6 +1489,7 @@ function collectSettings() {{
         issueSortMode: document.querySelector("#issueSortSelect").value,
         expanded: "custom",
         expandedIds: Array.from(expanded),
+        visibleColumns: visibleColumns,
         columnFilterModel: gridApi.getFilterModel(),
         sortModel: gridApi.getColumnState()
             .filter(c => c.sort)
@@ -1455,10 +1531,15 @@ function saveSettings() {{
 }});
 
 document.addEventListener("keydown", ev => {{
-    if (ev.key === "Escape") closeDescriptionModal();
+    if (ev.key === "Escape") {{
+        closeDescriptionModal();
+        document.querySelector("#columnsMenu").style.display = "none";
+    }}
 }});
 
 setTimeout(() => {{
+    initColumnMenu();
+    applyColumnVisibility();
     changeViewMode();
     drawTimeline(getDisplayedGridRows());
     syncVerticalScrollSetup();
