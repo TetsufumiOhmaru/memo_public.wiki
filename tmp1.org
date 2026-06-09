@@ -41,7 +41,6 @@ def merge_duplicate_columns(df, base_name):
     if not cols:
         df[base_name] = ""
         return base_name
-
     df[base_name + "_merged"] = (
         df[cols].fillna("").astype(str)
         .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
@@ -53,7 +52,6 @@ def normalize_date(x):
     if not s or s.lower() == "nan":
         return ""
 
-    # 2-26-07-22 -> 2026-07-22
     m = re.match(r"^\d-(\d{2})-(\d{2})-(\d{2})$", s)
     if m:
         yy, mm, dd = m.groups()
@@ -64,7 +62,6 @@ def normalize_date(x):
         "%d-%b-%y", "%d-%b-%Y", "%m/%d/%Y", "%Y/%m/%d",
         "%y-%m-%d"
     ]
-
     for fmt in formats:
         try:
             return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
@@ -83,28 +80,18 @@ def parse_milestones(description):
         return []
 
     out = []
-    block = m.group(1)
-
-    for line in block.splitlines():
+    for line in m.group(1).splitlines():
         line = line.strip()
         if not line or "|" not in line:
             continue
-
         parts = [p.strip() for p in line.split("|")]
         if len(parts) < 2:
             continue
-
         name = parts[0]
         date = normalize_date(parts[1])
         status = parts[2] if len(parts) >= 3 else "open"
-
         if name and date:
-            out.append({
-                "name": name,
-                "date": date,
-                "status": status.lower()
-            })
-
+            out.append({"name": name, "date": date, "status": status.lower()})
     return out
 
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
@@ -128,7 +115,7 @@ for _, r in df.iterrows():
     if not key:
         continue
 
-    milestones = parse_milestones(r[col_description])
+    description = str(r[col_description])
 
     items[key] = {
         "id": key,
@@ -142,7 +129,8 @@ for _, r in df.iterrows():
         "end": normalize_date(r[col_end]),
         "labels": str(r[col_labels]).strip(),
         "priority": str(r[col_priority]).strip(),
-        "milestones": milestones,
+        "description": description,
+        "milestones": parse_milestones(description),
     }
 
 children = {k: [] for k in items}
@@ -164,6 +152,32 @@ def base_sort_key(k):
 for k in children:
     children[k].sort(key=base_sort_key)
 roots.sort(key=base_sort_key)
+
+def min_date(a, b):
+    vals = [x for x in [a, b] if x]
+    return min(vals) if vals else ""
+
+def max_date(a, b):
+    vals = [x for x in [a, b] if x]
+    return max(vals) if vals else ""
+
+def compute_rollup_dates(key):
+    item = items[key]
+    s = item["start"]
+    e = item["end"]
+
+    for child in children[key]:
+        cs, ce = compute_rollup_dates(child)
+        s = min_date(s, cs)
+        e = max_date(e, ce)
+
+    item["rollupStart"] = s
+    item["rollupEnd"] = e
+    item["isRollupOnly"] = (not item["start"] or not item["end"]) and bool(s and e)
+    return s, e
+
+for r in roots:
+    compute_rollup_dates(r)
 
 def build_flat_rows():
     rows = []
@@ -224,11 +238,11 @@ body {{
 }}
 
 #toolbar {{
-    height: 84px;
+    height: 58px;
     display: flex;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
-    padding: 6px 10px;
+    padding: 6px 8px;
     border-bottom: 1px solid #ccc;
     flex-wrap: wrap;
     box-sizing: border-box;
@@ -236,7 +250,7 @@ body {{
 
 #main {{
     display: flex;
-    height: calc(100vh - 84px);
+    height: calc(100vh - 58px);
 }}
 
 #grid {{
@@ -259,12 +273,14 @@ body {{
 }}
 
 input {{
-    padding: 6px;
-    width: 220px;
+    padding: 4px 6px;
+    width: 125px;
+    font-size: 12px;
 }}
 
 button, select {{
-    padding: 6px 10px;
+    padding: 4px 7px;
+    font-size: 12px;
 }}
 
 .ag-theme-quartz {{
@@ -290,8 +306,15 @@ button, select {{
     font-weight: 600;
 }}
 
-.issue-key:hover {{
+.issue-key:hover, .summary-link:hover {{
     text-decoration: underline;
+}}
+
+.summary-link {{
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    color: #172b4d;
 }}
 
 .badge {{
@@ -305,11 +328,6 @@ button, select {{
 .badge-epic {{ background: #d8c7ff; }}
 .badge-story {{ background: #cce5ff; }}
 .badge-sub {{ background: #e2f0d9; }}
-
-.summary {{
-    overflow: hidden;
-    text-overflow: ellipsis;
-}}
 
 .toggle {{
     cursor: pointer;
@@ -383,6 +401,15 @@ button, select {{
     box-sizing: border-box;
 }}
 
+.timeline-bar.rollup {{
+    top: 10px;
+    height: 9px;
+    opacity: 0.45;
+    border: 1px dashed #172b4d;
+    background: #97a0af;
+    color: transparent;
+}}
+
 .timeline-bar.selected-bar {{
     outline: 3px solid #ffab00;
 }}
@@ -410,9 +437,8 @@ button, select {{
 
 .milestone {{
     position: absolute;
-    top: 4px;
-    width: 13px;
-    height: 13px;
+    width: 12px;
+    height: 12px;
     transform: rotate(45deg);
     z-index: 6;
     cursor: pointer;
@@ -420,24 +446,29 @@ button, select {{
     border: 2px solid #333;
 }}
 
-.milestone.done {{
-    background: #36b37e;
-}}
-
-.milestone.open {{
-    background: #ffab00;
-}}
+.milestone.done {{ background: #36b37e; }}
+.milestone.open {{ background: #ffab00; }}
 
 .milestone-label {{
     position: absolute;
-    top: -2px;
-    transform: rotate(-45deg) translate(10px, -6px);
     font-size: 10px;
     color: #111;
     white-space: nowrap;
-    background: rgba(255,255,255,0.75);
+    background: rgba(255,255,255,0.82);
     padding: 1px 3px;
     border-radius: 3px;
+    transform: rotate(-45deg);
+    pointer-events: none;
+}}
+
+.milestone-label.top {{
+    left: -6px;
+    top: -22px;
+}}
+
+.milestone-label.bottom {{
+    left: 8px;
+    top: 12px;
 }}
 
 .assignee-label {{
@@ -446,44 +477,85 @@ button, select {{
 }}
 
 .toolbar-label {{
-    font-size: 12px;
+    font-size: 11px;
     color: #555;
+    margin-left: 2px;
 }}
 
 #saveStatus {{
     color: #555;
     font-size: 12px;
 }}
+
+#descModalBackdrop {{
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.35);
+    z-index: 1000;
+}}
+
+#descModal {{
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(780px, 85vw);
+    max-height: 75vh;
+    background: white;
+    border-radius: 8px;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+    overflow: hidden;
+}}
+
+#descHeader {{
+    padding: 10px 14px;
+    border-bottom: 1px solid #ddd;
+    font-weight: bold;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+}}
+
+#descBody {{
+    padding: 14px;
+    white-space: pre-wrap;
+    overflow: auto;
+    max-height: calc(75vh - 54px);
+    font-family: Consolas, Menlo, monospace;
+    font-size: 12px;
+}}
+
+#descClose {{
+    cursor: pointer;
+    border: none;
+    background: #eee;
+    border-radius: 4px;
+    padding: 3px 8px;
+}}
 </style>
 </head>
 
 <body>
 <div id="toolbar">
-    <span class="toolbar-label">All</span>
-    <input id="filterText" placeholder="all: PDR, Ohmaru, Blocked..." />
-
-    <span class="toolbar-label">Epic</span>
-    <input id="epicFilterText" placeholder="within epic..." />
-
-    <span class="toolbar-label">Story</span>
-    <input id="storyFilterText" placeholder="within story..." />
-
-    <span class="toolbar-label">Sub-task</span>
-    <input id="subtaskFilterText" placeholder="within sub-task..." />
+    <span class="toolbar-label">All</span><input id="filterText" placeholder="All" />
+    <span class="toolbar-label">Epic</span><input id="epicFilterText" placeholder="Epic" />
+    <span class="toolbar-label">Story</span><input id="storyFilterText" placeholder="Story" />
+    <span class="toolbar-label">Sub</span><input id="subtaskFilterText" placeholder="Sub-task" />
 
     <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
 
     <select id="issueSortSelect" onchange="changeIssueSort()">
-        <option value="date">Tree sort: date</option>
-        <option value="summary">Tree sort: summary</option>
-        <option value="status">Tree sort: status</option>
-        <option value="assignee">Tree sort: assignee</option>
-        <option value="priority">Tree sort: priority</option>
+        <option value="date">Sort: date</option>
+        <option value="summary">Sort: summary</option>
+        <option value="status">Sort: status</option>
+        <option value="assignee">Sort: assignee</option>
+        <option value="priority">Sort: priority</option>
     </select>
 
-    <button onclick="expandAll()">Expand all</button>
-    <button onclick="collapseAll()">Collapse all</button>
+    <button onclick="expandAll()">Expand</button>
+    <button onclick="collapseAll()">Collapse</button>
 
     <select id="scaleSelect" onchange="changeScale()">
         <option value="week">Week</option>
@@ -494,17 +566,27 @@ button, select {{
 
     <select id="viewModeSelect" onchange="changeViewMode()">
         <option value="both">Both</option>
-        <option value="table">Table only</option>
-        <option value="gantt">Gantt only</option>
+        <option value="table">Table</option>
+        <option value="gantt">Gantt</option>
     </select>
 
-    <button onclick="saveSettings()">Save settings</button>
+    <button onclick="saveSettings()">Save</button>
     <span id="saveStatus"></span>
 </div>
 
 <div id="main">
     <div id="grid" class="ag-theme-quartz"></div>
     <div id="gantt_area"><div id="gantt"></div></div>
+</div>
+
+<div id="descModalBackdrop" onclick="closeDescriptionModal()">
+    <div id="descModal" onclick="event.stopPropagation()">
+        <div id="descHeader">
+            <span id="descTitle"></span>
+            <button id="descClose" onclick="closeDescriptionModal()">Close</button>
+        </div>
+        <div id="descBody"></div>
+    </div>
 </div>
 
 <script>
@@ -636,7 +718,6 @@ function includeAncestors(ids) {{
 function expandAncestorsOfMatchedRows() {{
     const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
     const ancestorIds = includeAncestors(matchedIds);
-
     for (const id of ancestorIds) {{
         const r = byId[id];
         if (r && r.hasChildren) expanded.add(id);
@@ -679,7 +760,7 @@ function sortFlatTreeRows(rows, mode) {{
             const order = {{ "Highest": "0", "High": "1", "Medium": "2", "Low": "3" }};
             return order[r.priority] || "9";
         }}
-        return r.start || "9999-99-99";
+        return r.start || r.rollupStart || "9999-99-99";
     }}
 
     function cmp(a, b) {{
@@ -687,10 +768,6 @@ function sortFlatTreeRows(rows, mode) {{
         const bv = keyValue(b);
         if (av < bv) return -1;
         if (av > bv) return 1;
-
-        if ((a.start || "") < (b.start || "")) return -1;
-        if ((a.start || "") > (b.start || "")) return 1;
-
         return a.id.localeCompare(b.id);
     }}
 
@@ -700,18 +777,15 @@ function sortFlatTreeRows(rows, mode) {{
         kids.forEach(k => walk(k, out));
     }}
 
-    const sortedRoots = rootRows.sort(cmp);
     const out = [];
-    sortedRoots.forEach(r => walk(r, out));
+    rootRows.sort(cmp).forEach(r => walk(r, out));
     return out;
 }}
 
 function buildVisibleRows() {{
     let allowedIds = null;
     let matchedSet = null;
-
-    const anyFilter =
-        filterText || epicFilterText || storyFilterText || subtaskFilterText;
+    const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
 
     if (anyFilter) {{
         const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
@@ -736,6 +810,18 @@ function typeBadgeClass(type) {{
     return "badge";
 }}
 
+function openDescriptionModal(id) {{
+    const r = byId[id];
+    if (!r) return;
+    document.querySelector("#descTitle").textContent = r.id + " - " + r.summary;
+    document.querySelector("#descBody").textContent = r.description || "(No description)";
+    document.querySelector("#descModalBackdrop").style.display = "block";
+}}
+
+function closeDescriptionModal() {{
+    document.querySelector("#descModalBackdrop").style.display = "none";
+}}
+
 function issueRenderer(params) {{
     const r = params.data;
     const indent = r.level * 22;
@@ -750,7 +836,7 @@ function issueRenderer(params) {{
             <span class="${{typeBadgeClass(r.type)}}">${{r.type}}</span>
             <a href="${{r.url}}" target="_blank" class="issue-key"
                onclick="event.stopPropagation();" title="Open ${{r.id}} in Jira">${{r.id}}</a>
-            <span class="summary">${{r.summary}}</span>
+            <span class="summary-link" onclick="event.stopPropagation(); openDescriptionModal('${{r.id}}')">${{r.summary}}</span>
         </div>
     `;
 }}
@@ -767,7 +853,6 @@ function getDisplayedGridRows() {{
 
 function selectIssue(id, scrollIntoView=false) {{
     selectedId = id;
-
     gridApi.forEachNode(node => {{
         if (node.data && node.data.id === id) {{
             node.setSelected(true);
@@ -776,7 +861,6 @@ function selectIssue(id, scrollIntoView=false) {{
             node.setSelected(false);
         }}
     }});
-
     gridApi.redrawRows();
     drawTimeline(getDisplayedGridRows());
 }}
@@ -790,15 +874,7 @@ const gridOptions = {{
     getRowId: params => params.data.id,
 
     columnDefs: [
-        {{
-            field: "summary",
-            headerName: "Issue",
-            minWidth: 520,
-            flex: 2,
-            cellRenderer: issueRenderer,
-            sortable: false,
-            filter: true
-        }},
+        {{ field: "summary", headerName: "Issue", minWidth: 520, flex: 2, cellRenderer: issueRenderer, sortable: false, filter: true }},
         {{ field: "status", headerName: "Status", width: 125, filter: true }},
         {{ field: "assignee", headerName: "Assignee", width: 115, filter: true }},
         {{ field: "start", headerName: "Start", width: 105, filter: true }},
@@ -807,41 +883,22 @@ const gridOptions = {{
         {{ field: "priority", headerName: "Priority", width: 110, filter: true }},
     ],
 
-    defaultColDef: {{
-        sortable: true,
-        filter: true,
-        resizable: true,
-    }},
+    defaultColDef: {{ sortable: true, filter: true, resizable: true }},
 
     getRowClass: params => {{
         const classes = [];
         const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
-
         if (anyFilter && !params.data.filterMatched) classes.push("dim-row");
         if (params.data && params.data.id === selectedId) classes.push("selected-grid-row");
-
         return classes;
     }},
 
     onRowClicked: event => {{
         if (event.data) selectIssue(event.data.id, false);
     }},
-
-    onFilterChanged: () => {{
-        drawTimeline(getDisplayedGridRows());
-        syncVerticalScrollSetup();
-    }},
-
-    onSortChanged: () => {{
-        drawTimeline(getDisplayedGridRows());
-        syncVerticalScrollSetup();
-    }},
-
-    onModelUpdated: () => {{
-        drawTimeline(getDisplayedGridRows());
-        syncVerticalScrollSetup();
-    }},
-
+    onFilterChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
+    onSortChanged: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
+    onModelUpdated: () => {{ drawTimeline(getDisplayedGridRows()); syncVerticalScrollSetup(); }},
     animateRows: false,
 }};
 
@@ -884,8 +941,9 @@ function syncVerticalScrollSetup() {{
     }}, 0);
 }}
 
-function barClass(row) {{
+function barClass(row, rollup=false) {{
     let cls = "timeline-bar";
+    if (rollup) cls += " rollup";
     if (row.type === "Epic") cls += " epic";
     else if (row.type === "Story") cls += " story";
     else if (row.type === "Sub-task" || row.type === "Subtask") cls += " sub";
@@ -925,7 +983,7 @@ function drawTimeline(rows) {{
     const DW = dayWidth();
 
     const datedFromTasks = rows
-        .map(r => ({{...r, s: parseDate(r.start), e: parseDate(r.end)}}))
+        .map(r => ({{...r, s: parseDate(r.start || r.rollupStart), e: parseDate(r.end || r.rollupEnd)}}))
         .filter(r => r.s && r.e && r.e >= r.s);
 
     const datedFromMs = rows.flatMap(r =>
@@ -937,11 +995,7 @@ function drawTimeline(rows) {{
         return;
     }}
 
-    let allDates = [
-        ...datedFromTasks.flatMap(r => [r.s, r.e]),
-        ...datedFromMs.map(ms => ms.d)
-    ];
-
+    let allDates = [...datedFromTasks.flatMap(r => [r.s, r.e]), ...datedFromMs.map(ms => ms.d)];
     let minDate = new Date(Math.min(...allDates));
     let maxDate = new Date(Math.max(...allDates));
 
@@ -990,7 +1044,6 @@ function drawTimeline(rows) {{
         }}
     }}
 
-    // 今日線：HTMLを開いたブラウザの日付で毎回計算
     const today = new Date();
     const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const todayX = daysBetween(minDate, todayDate) * DW;
@@ -1015,27 +1068,28 @@ function drawTimeline(rows) {{
         rowDiv.style.top = (HEADER_HEIGHT + idx * ROW_HEIGHT) + "px";
         rowDiv.style.width = width + "px";
 
-        rowDiv.addEventListener("click", () => {{
-            selectIssue(r.id, true);
-        }});
-
+        rowDiv.addEventListener("click", () => selectIssue(r.id, true));
         gantt.appendChild(rowDiv);
 
-        const s = parseDate(r.start);
-        const e = parseDate(r.end);
+        const displayStart = r.start || r.rollupStart;
+        const displayEnd = r.end || r.rollupEnd;
+        const isRollup = (!r.start || !r.end) && displayStart && displayEnd;
+
+        const s = parseDate(displayStart);
+        const e = parseDate(displayEnd);
 
         if (s && e && e >= s) {{
             const x = daysBetween(minDate, s) * DW;
             const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
 
             const bar = document.createElement("div");
-            bar.className = barClass(r);
+            bar.className = barClass(r, isRollup);
             bar.style.left = x + "px";
             bar.style.width = barWidth + "px";
-            bar.title = `${{r.id}} ${{r.summary}}\\n${{r.start}} - ${{r.end}}\\n${{r.status}} / ${{r.assignee}}\\nDouble click to open Jira`;
+            bar.title = `${{r.id}} ${{r.summary}}\\n${{displayStart}} - ${{displayEnd}}${{isRollup ? " (rollup)" : ""}}\\n${{r.status}} / ${{r.assignee}}`;
 
             const assignee = r.assignee && r.assignee !== "Unassigned" ? ` / ${{r.assignee}}` : "";
-            bar.innerHTML = `${{r.id}}<span class="assignee-label">${{assignee}}</span>`;
+            bar.innerHTML = isRollup ? "" : `${{r.id}}<span class="assignee-label">${{assignee}}</span>`;
 
             bar.addEventListener("click", ev => {{
                 ev.stopPropagation();
@@ -1050,19 +1104,28 @@ function drawTimeline(rows) {{
             rowDiv.appendChild(bar);
         }}
 
+        const msByDay = {{}};
+
         (r.milestones || []).forEach(ms => {{
             const md = parseDate(ms.date);
             if (!md) return;
 
+            const key = ms.date;
+            msByDay[key] = (msByDay[key] || 0) + 1;
+            const stack = msByDay[key] - 1;
+
             const mx = daysBetween(minDate, md) * DW;
+            const top = stack % 2 === 0 ? 3 : 15;
+            const labelClass = stack % 2 === 0 ? "top" : "bottom";
 
             const marker = document.createElement("div");
             marker.className = "milestone " + (ms.status === "done" ? "done" : "open");
-            marker.style.left = (mx - 6) + "px";
+            marker.style.left = (mx - 6 + stack * 14) + "px";
+            marker.style.top = top + "px";
             marker.title = `${{r.id}} ${{ms.name}}\\n${{ms.date}}\\n${{ms.status}}`;
 
             const label = document.createElement("div");
-            label.className = "milestone-label";
+            label.className = "milestone-label " + labelClass;
             label.textContent = ms.name;
             marker.appendChild(label);
 
@@ -1197,10 +1260,7 @@ function collectSettings() {{
 
 function saveSettings() {{
     const settings = collectSettings();
-    const blob = new Blob(
-        [JSON.stringify(settings, null, 2)],
-        {{ type: "application/json" }}
-    );
+    const blob = new Blob([JSON.stringify(settings, null, 2)], {{ type: "application/json" }});
 
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1210,7 +1270,7 @@ function saveSettings() {{
     URL.revokeObjectURL(url);
 
     const status = document.querySelector("#saveStatus");
-    status.textContent = "settings downloaded";
+    status.textContent = "saved";
     setTimeout(() => status.textContent = "", 2500);
 }}
 
@@ -1218,6 +1278,10 @@ function saveSettings() {{
     document.querySelector("#" + id).addEventListener("keydown", ev => {{
         if (ev.key === "Enter") applyFilter();
     }});
+}});
+
+document.addEventListener("keydown", ev => {{
+    if (ev.key === "Escape") closeDescriptionModal();
 }});
 
 setTimeout(() => {{
