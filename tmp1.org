@@ -3,6 +3,7 @@ import pandas as pd
 import json
 import sys
 import webbrowser
+import re
 from pathlib import Path
 from datetime import datetime
 
@@ -16,8 +17,10 @@ DEFAULT_SETTINGS = {
     "storyFilter": "",
     "subtaskFilter": "",
     "scaleMode": "month",
+    "viewMode": "both",
     "issueSortMode": "date",
     "expanded": "all",
+    "expandedIds": [],
     "columnFilterModel": {},
     "sortModel": []
 }
@@ -40,9 +43,7 @@ def merge_duplicate_columns(df, base_name):
         return base_name
 
     df[base_name + "_merged"] = (
-        df[cols]
-        .fillna("")
-        .astype(str)
+        df[cols].fillna("").astype(str)
         .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
     )
     return base_name + "_merged"
@@ -52,14 +53,16 @@ def normalize_date(x):
     if not s or s.lower() == "nan":
         return ""
 
+    # 2-26-07-22 -> 2026-07-22
+    m = re.match(r"^\d-(\d{2})-(\d{2})-(\d{2})$", s)
+    if m:
+        yy, mm, dd = m.groups()
+        return f"20{yy}-{mm}-{dd}"
+
     formats = [
-        "%Y-%m-%d",
-        "%d/%b/%y",
-        "%d/%b/%Y",
-        "%d-%b-%y",
-        "%d-%b-%Y",
-        "%m/%d/%Y",
-        "%Y/%m/%d",
+        "%Y-%m-%d", "%d/%b/%y", "%d/%b/%Y",
+        "%d-%b-%y", "%d-%b-%Y", "%m/%d/%Y", "%Y/%m/%d",
+        "%y-%m-%d"
     ]
 
     for fmt in formats:
@@ -73,6 +76,37 @@ def normalize_date(x):
         return ""
     return dt.strftime("%Y-%m-%d")
 
+def parse_milestones(description):
+    text = str(description or "")
+    m = re.search(r"\[MS\](.*?)\[/MS\]", text, flags=re.S | re.I)
+    if not m:
+        return []
+
+    out = []
+    block = m.group(1)
+
+    for line in block.splitlines():
+        line = line.strip()
+        if not line or "|" not in line:
+            continue
+
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 2:
+            continue
+
+        name = parts[0]
+        date = normalize_date(parts[1])
+        status = parts[2] if len(parts) >= 3 else "open"
+
+        if name and date:
+            out.append({
+                "name": name,
+                "date": date,
+                "status": status.lower()
+            })
+
+    return out
+
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
 
 col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
@@ -85,6 +119,7 @@ col_start = pick_col(df, ["Custom field (Start date)", "Start date", "Start Date
 col_end = pick_col(df, ["Due date", "Due Date", "Custom field (Due date)", "End date"], "Due date")
 col_labels = merge_duplicate_columns(df, "Labels")
 col_priority = pick_col(df, ["Priority"], "Priority")
+col_description = pick_col(df, ["Description"], "Description")
 
 items = {}
 
@@ -92,6 +127,8 @@ for _, r in df.iterrows():
     key = str(r[col_issue_key]).strip()
     if not key:
         continue
+
+    milestones = parse_milestones(r[col_description])
 
     items[key] = {
         "id": key,
@@ -105,6 +142,7 @@ for _, r in df.iterrows():
         "end": normalize_date(r[col_end]),
         "labels": str(r[col_labels]).strip(),
         "priority": str(r[col_priority]).strip(),
+        "milestones": milestones,
     }
 
 children = {k: [] for k in items}
@@ -121,36 +159,17 @@ type_order = {"Epic": 0, "Story": 1, "Task": 2, "Sub-task": 3, "Subtask": 3}
 
 def base_sort_key(k):
     x = items[k]
-    return (
-        type_order.get(x["type"], 9),
-        x["start"] or "9999-99-99",
-        x["id"],
-    )
+    return (type_order.get(x["type"], 9), x["start"] or "9999-99-99", x["id"])
 
 for k in children:
     children[k].sort(key=base_sort_key)
 roots.sort(key=base_sort_key)
 
-def build_flat_rows(sort_mode="date"):
+def build_flat_rows():
     rows = []
 
-    def key_for(k):
-        x = items[k]
-        if sort_mode == "summary":
-            return (x["summary"].lower(), x["start"] or "9999-99-99", x["id"])
-        if sort_mode == "status":
-            return (x["status"].lower(), x["start"] or "9999-99-99", x["id"])
-        if sort_mode == "assignee":
-            return (x["assignee"].lower(), x["start"] or "9999-99-99", x["id"])
-        if sort_mode == "priority":
-            p_order = {"Highest": 0, "High": 1, "Medium": 2, "Low": 3}
-            return (p_order.get(x["priority"], 9), x["start"] or "9999-99-99", x["id"])
-        return (x["start"] or "9999-99-99", x["id"])
-
-    sorted_roots = sorted(roots, key=key_for)
-
-    def walk(k, level, epic_summary="", story_summary="", subtask_summary=""):
-        item = items[k].copy()
+    def walk(key, level, epic_summary="", story_summary="", subtask_summary=""):
+        item = items[key].copy()
         t = item["type"]
 
         if t == "Epic":
@@ -164,22 +183,22 @@ def build_flat_rows(sort_mode="date"):
             subtask_summary = item["summary"]
 
         item["level"] = level
-        item["hasChildren"] = len(children[k]) > 0
+        item["hasChildren"] = len(children[key]) > 0
         item["epicSummary"] = epic_summary
         item["storySummary"] = story_summary
         item["subtaskSummary"] = subtask_summary
 
         rows.append(item)
 
-        for child in sorted(children[k], key=key_for):
+        for child in children[key]:
             walk(child, level + 1, epic_summary, story_summary, subtask_summary)
 
-    for r in sorted_roots:
+    for r in roots:
         walk(r, 0)
 
     return rows
 
-row_data = build_flat_rows(DEFAULT_SETTINGS.get("issueSortMode", "date"))
+row_data = build_flat_rows()
 
 html = f"""
 <!DOCTYPE html>
@@ -221,12 +240,12 @@ body {{
 }}
 
 #grid {{
-    width: 54%;
+    width: 56%;
     height: 100%;
 }}
 
 #gantt_area {{
-    width: 46%;
+    width: 44%;
     height: 100%;
     overflow: auto;
     border-left: 1px solid #ccc;
@@ -236,7 +255,7 @@ body {{
 
 #gantt {{
     position: relative;
-    min-width: 900px;
+    min-width: 520px;
 }}
 
 input {{
@@ -251,7 +270,6 @@ button, select {{
 .ag-theme-quartz {{
     --ag-header-height: var(--header-height);
     --ag-row-height: var(--row-height);
-    --ag-list-item-height: 24px;
     --ag-font-size: 13px;
 }}
 
@@ -365,13 +383,8 @@ button, select {{
     box-sizing: border-box;
 }}
 
-.timeline-bar:hover {{
-    outline: 2px solid rgba(0,0,0,0.25);
-}}
-
 .timeline-bar.selected-bar {{
     outline: 3px solid #ffab00;
-    box-shadow: 0 0 0 2px rgba(255, 171, 0, 0.25);
 }}
 
 .timeline-bar.epic {{ background: #7e57c2; }}
@@ -395,6 +408,38 @@ button, select {{
     background: rgba(0,0,0,0.035);
 }}
 
+.milestone {{
+    position: absolute;
+    top: 4px;
+    width: 13px;
+    height: 13px;
+    transform: rotate(45deg);
+    z-index: 6;
+    cursor: pointer;
+    box-sizing: border-box;
+    border: 2px solid #333;
+}}
+
+.milestone.done {{
+    background: #36b37e;
+}}
+
+.milestone.open {{
+    background: #ffab00;
+}}
+
+.milestone-label {{
+    position: absolute;
+    top: -2px;
+    transform: rotate(-45deg) translate(10px, -6px);
+    font-size: 10px;
+    color: #111;
+    white-space: nowrap;
+    background: rgba(255,255,255,0.75);
+    padding: 1px 3px;
+    border-radius: 3px;
+}}
+
 .assignee-label {{
     font-size: 10px;
     opacity: 0.9;
@@ -403,6 +448,11 @@ button, select {{
 .toolbar-label {{
     font-size: 12px;
     color: #555;
+}}
+
+#saveStatus {{
+    color: #555;
+    font-size: 12px;
 }}
 </style>
 </head>
@@ -441,6 +491,15 @@ button, select {{
         <option value="quarter">Quarter</option>
         <option value="year">Year</option>
     </select>
+
+    <select id="viewModeSelect" onchange="changeViewMode()">
+        <option value="both">Both</option>
+        <option value="table">Table only</option>
+        <option value="gantt">Gantt only</option>
+    </select>
+
+    <button onclick="saveSettings()">Save settings</button>
+    <span id="saveStatus"></span>
 </div>
 
 <div id="main">
@@ -461,6 +520,7 @@ let epicFilterText = defaultSettings.epicFilter || "";
 let storyFilterText = defaultSettings.storyFilter || "";
 let subtaskFilterText = defaultSettings.subtaskFilter || "";
 let scaleMode = defaultSettings.scaleMode || "month";
+let viewMode = defaultSettings.viewMode || "both";
 let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
 
@@ -481,14 +541,15 @@ document.querySelector("#epicFilterText").value = epicFilterText;
 document.querySelector("#storyFilterText").value = storyFilterText;
 document.querySelector("#subtaskFilterText").value = subtaskFilterText;
 document.querySelector("#scaleSelect").value = scaleMode;
+document.querySelector("#viewModeSelect").value = viewMode;
 document.querySelector("#issueSortSelect").value = issueSortMode;
 
 function dayWidth() {{
-    if (scaleMode === "week") return 10;
-    if (scaleMode === "month") return 3.5;
-    if (scaleMode === "quarter") return 1.4;
-    if (scaleMode === "year") return 0.45;
-    return 3.5;
+    if (scaleMode === "week") return 5;
+    if (scaleMode === "month") return 1.6;
+    if (scaleMode === "quarter") return 0.65;
+    if (scaleMode === "year") return 0.25;
+    return 1.6;
 }}
 
 function parseDate(s) {{
@@ -572,6 +633,16 @@ function includeAncestors(ids) {{
     return result;
 }}
 
+function expandAncestorsOfMatchedRows() {{
+    const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
+    const ancestorIds = includeAncestors(matchedIds);
+
+    for (const id of ancestorIds) {{
+        const r = byId[id];
+        if (r && r.hasChildren) expanded.add(id);
+    }}
+}}
+
 function isVisibleByExpand(row, allowedIds) {{
     let cur = row;
     while (cur.parent && byId[cur.parent]) {{
@@ -583,7 +654,6 @@ function isVisibleByExpand(row, allowedIds) {{
 }}
 
 function sortFlatTreeRows(rows, mode) {{
-    // 親子関係を壊さないように、同じ親を持つ兄弟だけ並べ替える。
     const map = Object.fromEntries(rows.map(r => [r.id, r]));
     const childMap = {{}};
     const rootRows = [];
@@ -647,11 +717,6 @@ function buildVisibleRows() {{
         const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
         matchedSet = new Set(matchedIds);
         allowedIds = includeAncestors(matchedIds);
-
-        for (const id of allowedIds) {{
-            const r = byId[id];
-            if (r && r.hasChildren) expanded.add(id);
-        }}
     }}
 
     let rows = allRows
@@ -859,17 +924,26 @@ function drawTimeline(rows) {{
     gantt.innerHTML = "";
     const DW = dayWidth();
 
-    const dated = rows
+    const datedFromTasks = rows
         .map(r => ({{...r, s: parseDate(r.start), e: parseDate(r.end)}}))
         .filter(r => r.s && r.e && r.e >= r.s);
 
-    if (dated.length === 0) {{
+    const datedFromMs = rows.flatMap(r =>
+        (r.milestones || []).map(ms => ({{...ms, d: parseDate(ms.date)}})).filter(ms => ms.d)
+    );
+
+    if (datedFromTasks.length === 0 && datedFromMs.length === 0) {{
         gantt.innerHTML = "<div style='padding:12px'>No date data</div>";
         return;
     }}
 
-    let minDate = new Date(Math.min(...dated.map(r => r.s)));
-    let maxDate = new Date(Math.max(...dated.map(r => r.e)));
+    let allDates = [
+        ...datedFromTasks.flatMap(r => [r.s, r.e]),
+        ...datedFromMs.map(ms => ms.d)
+    ];
+
+    let minDate = new Date(Math.min(...allDates));
+    let maxDate = new Date(Math.max(...allDates));
 
     minDate = labelStepStart(minDate);
     maxDate = addDays(new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1), 15);
@@ -880,7 +954,7 @@ function drawTimeline(rows) {{
     }}
 
     const totalDays = daysBetween(minDate, maxDate) + 1;
-    const width = Math.max(totalDays * DW, 900);
+    const width = Math.max(totalDays * DW, 520);
     const height = HEADER_HEIGHT + rows.length * ROW_HEIGHT;
 
     gantt.style.width = width + "px";
@@ -916,6 +990,7 @@ function drawTimeline(rows) {{
         }}
     }}
 
+    // 今日線：HTMLを開いたブラウザの日付で毎回計算
     const today = new Date();
     const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const todayX = daysBetween(minDate, todayDate) * DW;
@@ -948,31 +1023,61 @@ function drawTimeline(rows) {{
 
         const s = parseDate(r.start);
         const e = parseDate(r.end);
-        if (!s || !e || e < s) return;
 
-        const x = daysBetween(minDate, s) * DW;
-        const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 8);
+        if (s && e && e >= s) {{
+            const x = daysBetween(minDate, s) * DW;
+            const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
 
-        const bar = document.createElement("div");
-        bar.className = barClass(r);
-        bar.style.left = x + "px";
-        bar.style.width = barWidth + "px";
-        bar.title = `${{r.id}} ${{r.summary}}\\n${{r.start}} - ${{r.end}}\\n${{r.status}} / ${{r.assignee}}\\nDouble click to open Jira`;
+            const bar = document.createElement("div");
+            bar.className = barClass(r);
+            bar.style.left = x + "px";
+            bar.style.width = barWidth + "px";
+            bar.title = `${{r.id}} ${{r.summary}}\\n${{r.start}} - ${{r.end}}\\n${{r.status}} / ${{r.assignee}}\\nDouble click to open Jira`;
 
-        const assignee = r.assignee && r.assignee !== "Unassigned" ? ` / ${{r.assignee}}` : "";
-        bar.innerHTML = `${{r.id}}<span class="assignee-label">${{assignee}}</span>`;
+            const assignee = r.assignee && r.assignee !== "Unassigned" ? ` / ${{r.assignee}}` : "";
+            bar.innerHTML = `${{r.id}}<span class="assignee-label">${{assignee}}</span>`;
 
-        bar.addEventListener("click", e => {{
-            e.stopPropagation();
-            selectIssue(r.id, true);
+            bar.addEventListener("click", ev => {{
+                ev.stopPropagation();
+                selectIssue(r.id, true);
+            }});
+
+            bar.addEventListener("dblclick", ev => {{
+                ev.stopPropagation();
+                openJira(r.url);
+            }});
+
+            rowDiv.appendChild(bar);
+        }}
+
+        (r.milestones || []).forEach(ms => {{
+            const md = parseDate(ms.date);
+            if (!md) return;
+
+            const mx = daysBetween(minDate, md) * DW;
+
+            const marker = document.createElement("div");
+            marker.className = "milestone " + (ms.status === "done" ? "done" : "open");
+            marker.style.left = (mx - 6) + "px";
+            marker.title = `${{r.id}} ${{ms.name}}\\n${{ms.date}}\\n${{ms.status}}`;
+
+            const label = document.createElement("div");
+            label.className = "milestone-label";
+            label.textContent = ms.name;
+            marker.appendChild(label);
+
+            marker.addEventListener("click", ev => {{
+                ev.stopPropagation();
+                selectIssue(r.id, true);
+            }});
+
+            marker.addEventListener("dblclick", ev => {{
+                ev.stopPropagation();
+                openJira(r.url);
+            }});
+
+            rowDiv.appendChild(marker);
         }});
-
-        bar.addEventListener("dblclick", e => {{
-            e.stopPropagation();
-            openJira(r.url);
-        }});
-
-        rowDiv.appendChild(bar);
     }});
 
     syncVerticalScrollSetup();
@@ -1003,6 +1108,8 @@ function applyFilter() {{
     epicFilterText = document.querySelector("#epicFilterText").value.trim();
     storyFilterText = document.querySelector("#storyFilterText").value.trim();
     subtaskFilterText = document.querySelector("#subtaskFilterText").value.trim();
+
+    expandAncestorsOfMatchedRows();
     refresh();
 }}
 
@@ -1038,18 +1145,83 @@ function changeScale() {{
     drawTimeline(getDisplayedGridRows());
 }}
 
+function changeViewMode() {{
+    viewMode = document.querySelector("#viewModeSelect").value;
+
+    const grid = document.querySelector("#grid");
+    const ganttArea = document.querySelector("#gantt_area");
+
+    if (viewMode === "table") {{
+        grid.style.display = "block";
+        grid.style.width = "100%";
+        ganttArea.style.display = "none";
+    }} else if (viewMode === "gantt") {{
+        grid.style.display = "none";
+        ganttArea.style.display = "block";
+        ganttArea.style.width = "100%";
+    }} else {{
+        grid.style.display = "block";
+        grid.style.width = "56%";
+        ganttArea.style.display = "block";
+        ganttArea.style.width = "44%";
+    }}
+
+    setTimeout(() => {{
+        gridApi.sizeColumnsToFit();
+        drawTimeline(getDisplayedGridRows());
+    }}, 0);
+}}
+
 function changeIssueSort() {{
     issueSortMode = document.querySelector("#issueSortSelect").value;
     refresh();
 }}
 
+function collectSettings() {{
+    return {{
+        topFilter: document.querySelector("#filterText").value.trim(),
+        epicFilter: document.querySelector("#epicFilterText").value.trim(),
+        storyFilter: document.querySelector("#storyFilterText").value.trim(),
+        subtaskFilter: document.querySelector("#subtaskFilterText").value.trim(),
+        scaleMode: document.querySelector("#scaleSelect").value,
+        viewMode: document.querySelector("#viewModeSelect").value,
+        issueSortMode: document.querySelector("#issueSortSelect").value,
+        expanded: "custom",
+        expandedIds: Array.from(expanded),
+        columnFilterModel: gridApi.getFilterModel(),
+        sortModel: gridApi.getColumnState()
+            .filter(c => c.sort)
+            .map(c => ({{ colId: c.colId, sort: c.sort, sortIndex: c.sortIndex }}))
+    }};
+}}
+
+function saveSettings() {{
+    const settings = collectSettings();
+    const blob = new Blob(
+        [JSON.stringify(settings, null, 2)],
+        {{ type: "application/json" }}
+    );
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "jira_view_settings.json";
+    a.click();
+    URL.revokeObjectURL(url);
+
+    const status = document.querySelector("#saveStatus");
+    status.textContent = "settings downloaded";
+    setTimeout(() => status.textContent = "", 2500);
+}}
+
 ["filterText", "epicFilterText", "storyFilterText", "subtaskFilterText"].forEach(id => {{
-    document.querySelector("#" + id).addEventListener("keydown", e => {{
-        if (e.key === "Enter") applyFilter();
+    document.querySelector("#" + id).addEventListener("keydown", ev => {{
+        if (ev.key === "Enter") applyFilter();
     }});
 }});
 
 setTimeout(() => {{
+    changeViewMode();
     drawTimeline(getDisplayedGridRows());
     syncVerticalScrollSetup();
 }}, 0);
