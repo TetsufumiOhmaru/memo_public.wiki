@@ -5,7 +5,7 @@ import sys
 import webbrowser
 import re
 from pathlib import Path
-from datetime import datetime, date
+from datetime import datetime
 
 CSV_FILE = "Jira.csv"
 OUT_FILE = "jira_timeline.html"
@@ -148,18 +148,12 @@ def compute_next_milestone(milestones):
     ]
 
     if not open_ms:
-        return "", "", ""
+        return "", ""
 
     open_ms.sort(key=lambda x: x["date"])
     next_ms = open_ms[0]
 
-    try:
-        d = datetime.strptime(next_ms["date"], "%Y-%m-%d").date()
-        day2nms = (d - date.today()).days
-    except ValueError:
-        day2nms = ""
-
-    return next_ms["name"], next_ms["date"], day2nms
+    return next_ms["name"], next_ms["date"]
 
 
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
@@ -185,7 +179,7 @@ for _, r in df.iterrows():
 
     description = str(r[col_description])
     ms_info = parse_ms_block(description)
-    next_ms_name, next_ms_date, day2nms = compute_next_milestone(ms_info["milestones"])
+    next_ms_name, next_ms_date = compute_next_milestone(ms_info["milestones"])
 
     ms_dates = [ms["date"] for ms in ms_info["milestones"] if ms.get("date")]
     ms_start = min(ms_dates) if ms_dates else ""
@@ -214,7 +208,7 @@ for _, r in df.iterrows():
         "milestones": ms_info["milestones"],
         "nextMilestone": next_ms_name,
         "nextMilestoneDate": next_ms_date,
-        "day2nms": day2nms,
+        "day2nms": "",
     }
 
 children = {k: [] for k in items}
@@ -946,6 +940,18 @@ function parseDate(s) {{
     return d;
 }}
 
+function calcDay2Nms(row) {{
+    if (!row.nextMilestoneDate) return "";
+
+    const today = new Date();
+    const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const d = parseDate(row.nextMilestoneDate);
+
+    if (!d) return "";
+
+    return daysBetween(t, d);
+}}
+
 function dateMinStr(...vals) {{
     const filtered = vals.filter(v => v);
     if (filtered.length === 0) return "";
@@ -995,7 +1001,7 @@ function fmtYear(d) {{
 
 function splitTerms(text) {{
     return String(text || "")
-        .split(/[,\n]/)
+        .split(/[,\\n]/)
         .map(x => x.trim().toLowerCase())
         .filter(x => x.length > 0);
 }}
@@ -1130,8 +1136,9 @@ function sortFlatTreeRows(rows, mode) {{
         }}
 
         if (mode === "day2nms") {{
-            if (r.day2nms === "" || r.day2nms === null || r.day2nms === undefined) return 999999;
-            return Number(r.day2nms);
+            const n = calcDay2Nms(r);
+            if (n === "" || n === null || n === undefined) return 999999;
+            return Number(n);
         }}
 
         return r.start || r.msStart || r.rollupStart || "9999-99-99";
@@ -1186,7 +1193,8 @@ function buildVisibleRows() {{
         .filter(r => isVisibleByExpand(r, allowedIds))
         .map(r => ({{
             ...r,
-            filterMatched: !anyFilter || matchedSet.has(r.id)
+            filterMatched: !anyFilter || matchedSet.has(r.id),
+            day2nms: calcDay2Nms(r)
         }}));
 
     return sortFlatTreeRows(rows, issueSortMode);
@@ -1232,10 +1240,9 @@ function issueRenderer(params) {{
 }}
 
 function day2nmsRenderer(params) {{
-    const v = params.value;
-    if (v === "" || v === null || v === undefined) return "";
+    const n = calcDay2Nms(params.data);
+    if (n === "" || n === null || n === undefined) return "";
 
-    const n = Number(v);
     let cls = "";
 
     if (n < 0) cls = "day2nms-overdue";
@@ -1257,7 +1264,10 @@ function getDisplayedGridRows() {{
 
     for (let i = 0; i < gridApi.getDisplayedRowCount(); i++) {{
         const node = gridApi.getDisplayedRowAtIndex(i);
-        if (node && node.data) rows.push(node.data);
+        if (node && node.data) rows.push({{
+            ...node.data,
+            day2nms: calcDay2Nms(node.data)
+        }});
     }}
 
     return rows;
@@ -1294,18 +1304,18 @@ const gridOptions = {{
             minWidth: 330,
             flex: 2,
             cellRenderer: issueRenderer,
-            sortable: false,
+            sortable: true,
             filter: true
         }},
-        {{ field: "taskSize", headerName: "Size", width: 58, filter: true }},
-        {{ field: "nextMilestone", headerName: "Next MS", width: 130, filter: true, cellRenderer: nextMilestoneRenderer }},
-        {{ field: "day2nms", headerName: "Day2NMS", width: 82, filter: true, cellRenderer: day2nmsRenderer }},
-        {{ field: "status", headerName: "Status", width: 82, filter: true }},
-        {{ field: "assignee", headerName: "Assignee", width: 84, filter: true }},
-        {{ field: "start", headerName: "Start", width: 78, filter: true }},
-        {{ field: "end", headerName: "Due", width: 78, filter: true }},
-        {{ field: "labels", headerName: "Labels", width: 125, filter: true }},
-        {{ field: "priority", headerName: "Prio", width: 65, filter: true }}
+        {{ field: "taskSize", headerName: "Size", width: 58, sortable: true, filter: true }},
+        {{ field: "nextMilestone", headerName: "Next MS", width: 130, sortable: true, filter: true, cellRenderer: nextMilestoneRenderer }},
+        {{ field: "day2nms", headerName: "Day2NMS", width: 82, sortable: true, filter: true, cellRenderer: day2nmsRenderer }},
+        {{ field: "status", headerName: "Status", width: 82, sortable: true, filter: true }},
+        {{ field: "assignee", headerName: "Assignee", width: 84, sortable: true, filter: true }},
+        {{ field: "start", headerName: "Start", width: 78, sortable: true, filter: true }},
+        {{ field: "end", headerName: "Due", width: 78, sortable: true, filter: true }},
+        {{ field: "labels", headerName: "Labels", width: 125, sortable: true, filter: true }},
+        {{ field: "priority", headerName: "Prio", width: 65, sortable: true, filter: true }}
     ],
 
     defaultColDef: {{
