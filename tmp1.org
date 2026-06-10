@@ -233,6 +233,7 @@ type_order = {
     "Subtask": 3,
 }
 
+
 def base_sort_key(k):
     x = items[k]
     return (
@@ -240,6 +241,7 @@ def base_sort_key(k):
         x["start"] or x["msStart"] or "9999-99-99",
         x["id"],
     )
+
 
 for k in children:
     children[k].sort(key=base_sort_key)
@@ -329,6 +331,7 @@ html = f"""
 :root {{
     --row-height: 30px;
     --header-height: 46px;
+    --gantt-label-width: 155px;
 }}
 
 body {{
@@ -486,6 +489,21 @@ button, select {{
     box-sizing: border-box;
 }}
 
+.gantt-fixed-header {{
+    position: sticky;
+    left: 0;
+    top: 0;
+    width: var(--gantt-label-width);
+    height: var(--header-height);
+    background: #f7f8fa;
+    border-right: 1px solid #d0d4dc;
+    box-sizing: border-box;
+    z-index: 30;
+    font-size: 10px;
+    color: #555;
+    padding: 5px 6px;
+}}
+
 .time-label {{
     position: absolute;
     top: 4px;
@@ -514,6 +532,44 @@ button, select {{
     background: #fff3bf;
 }}
 
+.gantt-row-label {{
+    position: sticky;
+    left: 0;
+    z-index: 20;
+    width: var(--gantt-label-width);
+    height: var(--row-height);
+    background: rgba(255, 255, 255, 0.94);
+    border-right: 1px solid #d0d4dc;
+    box-sizing: border-box;
+    padding: 3px 5px;
+    font-size: 10px;
+    line-height: 12px;
+    overflow: hidden;
+    white-space: nowrap;
+    cursor: pointer;
+}}
+
+.timeline-row.dim .gantt-row-label {{
+    background: rgba(255, 255, 255, 0.80);
+}}
+
+.timeline-row.selected-timeline-row .gantt-row-label {{
+    background: #fff3bf;
+}}
+
+.gantt-row-label-key {{
+    font-weight: 700;
+    color: #0052cc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}}
+
+.gantt-row-label-assignee {{
+    color: #555;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}}
+
 .timeline-bar {{
     position: absolute;
     top: 4px;
@@ -528,6 +584,7 @@ button, select {{
     white-space: nowrap;
     cursor: pointer;
     box-sizing: border-box;
+    z-index: 3;
 }}
 
 .timeline-bar-text {{
@@ -545,12 +602,22 @@ button, select {{
 }}
 
 .timeline-bar.rollup {{
-    top: 10px;
-    height: 9px;
-    opacity: 0.45;
+    top: 4px;
+    height: 22px;
+    opacity: 0.55;
     border: 1px dashed #172b4d;
     background: #97a0af;
+    color: white;
+}}
+
+.timeline-bar.ms-range {{
+    top: 8px;
+    height: 14px;
+    opacity: 0.25;
+    border: 1px dashed #42526e;
+    background: #c1c7d0;
     color: transparent;
+    z-index: 1;
 }}
 
 .timeline-bar.selected-bar {{
@@ -831,6 +898,7 @@ let gridScrollEl = null;
 
 const ROW_HEIGHT = 30;
 const HEADER_HEIGHT = 46;
+const GANTT_LABEL_WIDTH = 155;
 
 if (defaultSettings.expanded === "all") {{
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
@@ -860,6 +928,22 @@ function parseDate(s) {{
     const d = new Date(s + "T00:00:00");
     if (isNaN(d.getTime())) return null;
     return d;
+}}
+
+function dateMinStr(...vals) {{
+    const filtered = vals.filter(v => v);
+    if (filtered.length === 0) return "";
+    return filtered.sort()[0];
+}}
+
+function dateMaxStr(...vals) {{
+    const filtered = vals.filter(v => v);
+    if (filtered.length === 0) return "";
+    return filtered.sort()[filtered.length - 1];
+}}
+
+function timelineX(minDate, d) {{
+    return GANTT_LABEL_WIDTH + daysBetween(minDate, d) * dayWidth();
 }}
 
 function daysBetween(a, b) {{
@@ -1351,6 +1435,34 @@ function scrollGanttToToday() {{
     ganttArea.scrollLeft = target;
 }}
 
+function drawRangeBar(rowDiv, r, minDate, rangeStart, rangeEnd, DW, className, title) {{
+    const s = parseDate(rangeStart);
+    const e = parseDate(rangeEnd);
+    if (!s || !e || e < s) return;
+
+    const x = GANTT_LABEL_WIDTH + daysBetween(minDate, s) * DW;
+    const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
+
+    const bar = document.createElement("div");
+    bar.className = className;
+    bar.style.left = x + "px";
+    bar.style.width = barWidth + "px";
+    bar.title = title || "";
+
+    bar.addEventListener("click", ev => {{
+        ev.stopPropagation();
+        selectIssue(r.id, true);
+        openDescriptionModal(r.id);
+    }});
+
+    bar.addEventListener("dblclick", ev => {{
+        ev.stopPropagation();
+        openJira(r.url);
+    }});
+
+    rowDiv.appendChild(bar);
+}}
+
 function drawTimeline(rows) {{
     const gantt = document.querySelector("#gantt");
     gantt.innerHTML = "";
@@ -1358,11 +1470,15 @@ function drawTimeline(rows) {{
     const DW = dayWidth();
 
     const datedFromTasks = rows
-        .map(r => ({{
-            ...r,
-            s: parseDate(r.start || r.msStart || r.rollupStart),
-            e: parseDate(r.end || r.msEnd || r.rollupEnd)
-        }}))
+        .map(r => {{
+            const rangeStart = dateMinStr(r.start, r.msStart, r.rollupStart);
+            const rangeEnd = dateMaxStr(r.end, r.msEnd, r.rollupEnd);
+            return {{
+                ...r,
+                s: parseDate(rangeStart),
+                e: parseDate(rangeEnd)
+            }};
+        }})
         .filter(r => r.s && r.e && r.e >= r.s);
 
     const datedFromMs = rows.flatMap(r =>
@@ -1397,7 +1513,8 @@ function drawTimeline(rows) {{
     }}
 
     const totalDays = daysBetween(minDate, maxDate) + 1;
-    const width = Math.max(totalDays * DW, 520);
+    const timelineWidth = totalDays * DW;
+    const width = Math.max(GANTT_LABEL_WIDTH + timelineWidth, GANTT_LABEL_WIDTH + 520);
     const height = HEADER_HEIGHT + rows.length * ROW_HEIGHT;
 
     gantt.style.width = width + "px";
@@ -1408,10 +1525,15 @@ function drawTimeline(rows) {{
     header.style.width = width + "px";
     gantt.appendChild(header);
 
+    const fixedHeader = document.createElement("div");
+    fixedHeader.className = "gantt-fixed-header";
+    fixedHeader.textContent = "Issue / Assignee";
+    header.appendChild(fixedHeader);
+
     let curLabel = labelStepStart(minDate);
 
     while (curLabel <= maxDate) {{
-        const x = daysBetween(minDate, curLabel) * DW;
+        const x = GANTT_LABEL_WIDTH + daysBetween(minDate, curLabel) * DW;
 
         const label = document.createElement("div");
         label.className = "time-label";
@@ -1430,7 +1552,7 @@ function drawTimeline(rows) {{
             if (d.getDay() === 0 || d.getDay() === 6) {{
                 const w = document.createElement("div");
                 w.className = "weekend";
-                w.style.left = (i * DW) + "px";
+                w.style.left = (GANTT_LABEL_WIDTH + i * DW) + "px";
                 w.style.width = DW + "px";
                 gantt.appendChild(w);
             }}
@@ -1439,11 +1561,11 @@ function drawTimeline(rows) {{
 
     const today = new Date();
     const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const todayX = daysBetween(minDate, todayDate) * DW;
+    const todayX = GANTT_LABEL_WIDTH + daysBetween(minDate, todayDate) * DW;
 
     currentTodayX = null;
 
-    if (todayX >= 0 && todayX <= width) {{
+    if (todayX >= GANTT_LABEL_WIDTH && todayX <= width) {{
         currentTodayX = todayX;
 
         const line = document.createElement("div");
@@ -1468,30 +1590,70 @@ function drawTimeline(rows) {{
         rowDiv.addEventListener("click", () => selectIssue(r.id, true));
         gantt.appendChild(rowDiv);
 
-        const displayStart = r.start || r.msStart || r.rollupStart;
-        const displayEnd = r.end || r.msEnd || r.rollupEnd;
-        const isRollup = (!r.start || !r.end) && displayStart && displayEnd;
+        const rowLabel = document.createElement("div");
+        rowLabel.className = "gantt-row-label";
+        const assignee = r.assignee && r.assignee !== "Unassigned" ? r.assignee : "";
+        rowLabel.innerHTML = `
+            <div class="gantt-row-label-key">${{r.id}}</div>
+            <div class="gantt-row-label-assignee">${{assignee}}</div>
+        `;
+        rowLabel.addEventListener("click", ev => {{
+            ev.stopPropagation();
+            selectIssue(r.id, true);
+            openDescriptionModal(r.id);
+        }});
+        rowDiv.appendChild(rowLabel);
+
+        const hasTaskDates = Boolean(r.start && r.end);
+        const taskStart = r.start;
+        const taskEnd = r.end;
+
+        const msRangeStart = r.msStart;
+        const msRangeEnd = r.msEnd;
+
+        const combinedStart = dateMinStr(r.start, r.msStart, r.rollupStart);
+        const combinedEnd = dateMaxStr(r.end, r.msEnd, r.rollupEnd);
+
+        const shouldDrawMsRangeBehind =
+            hasTaskDates &&
+            msRangeStart &&
+            msRangeEnd &&
+            (msRangeStart < taskStart || msRangeEnd > taskEnd);
+
+        if (shouldDrawMsRangeBehind) {{
+            drawRangeBar(
+                rowDiv,
+                r,
+                minDate,
+                combinedStart,
+                combinedEnd,
+                DW,
+                "timeline-bar ms-range",
+                `${{r.id}} MS range\\n${{combinedStart}} - ${{combinedEnd}}\\nTask: ${{taskStart}} - ${{taskEnd}}`
+            );
+        }}
+
+        const displayStart = hasTaskDates ? taskStart : combinedStart;
+        const displayEnd = hasTaskDates ? taskEnd : combinedEnd;
+        const isRollup = !hasTaskDates && displayStart && displayEnd;
 
         const s = parseDate(displayStart);
         const e = parseDate(displayEnd);
 
         if (s && e && e >= s) {{
-            const x = daysBetween(minDate, s) * DW;
+            const x = GANTT_LABEL_WIDTH + daysBetween(minDate, s) * DW;
             const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
 
             const bar = document.createElement("div");
             bar.className = barClass(r, isRollup);
             bar.style.left = x + "px";
             bar.style.width = barWidth + "px";
-            bar.title = `${{r.id}} ${{r.summary}}\\n${{displayStart}} - ${{displayEnd}}${{isRollup ? " (rollup)" : ""}}\\n${{r.status}} / ${{r.assignee}}`;
+            bar.title = `${{r.id}} ${{r.summary}}\\n${{displayStart}} - ${{displayEnd}}${{isRollup ? " (rollup / MS range)" : ""}}\\n${{r.status}} / ${{r.assignee}}`;
 
-            if (!isRollup) {{
-                const assignee = r.assignee && r.assignee !== "Unassigned" ? r.assignee : "";
-                bar.innerHTML = `
-                    <span class="timeline-bar-text">${{r.summary}}</span>
-                    <span class="timeline-bar-subtext">${{r.id}}${{assignee ? " / " + assignee : ""}}</span>
-                `;
-            }}
+            bar.innerHTML = `
+                <span class="timeline-bar-text">${{r.summary}}</span>
+                <span class="timeline-bar-subtext">${{r.id}}${{assignee ? " / " + assignee : ""}}${{isRollup ? " / rollup" : ""}}</span>
+            `;
 
             bar.addEventListener("click", ev => {{
                 ev.stopPropagation();
@@ -1511,7 +1673,7 @@ function drawTimeline(rows) {{
             const md = parseDate(ms.date);
             if (!md) return;
 
-            const mx = daysBetween(minDate, md) * DW;
+            const mx = GANTT_LABEL_WIDTH + daysBetween(minDate, md) * DW;
             const labelClass = msIndex % 2 === 0 ? "top" : "bottom";
 
             const marker = document.createElement("div");
