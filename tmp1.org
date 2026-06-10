@@ -812,6 +812,7 @@ let scaleMode = defaultSettings.scaleMode || "month";
 let viewMode = defaultSettings.viewMode || "both";
 let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
+let currentTodayX = null;
 
 let visibleColumns = defaultSettings.visibleColumns || {{
     taskSize: true,
@@ -1340,6 +1341,16 @@ function openJira(url) {{
     window.open(url, "_blank");
 }}
 
+function scrollGanttToToday() {{
+    if (currentTodayX === null) return;
+
+    const ganttArea = document.querySelector("#gantt_area");
+    if (!ganttArea || ganttArea.style.display === "none") return;
+
+    const target = Math.max(currentTodayX - ganttArea.clientWidth * 0.35, 0);
+    ganttArea.scrollLeft = target;
+}}
+
 function drawTimeline(rows) {{
     const gantt = document.querySelector("#gantt");
     gantt.innerHTML = "";
@@ -1364,6 +1375,7 @@ function drawTimeline(rows) {{
     );
 
     if (datedFromTasks.length === 0 && datedFromMs.length === 0) {{
+        currentTodayX = null;
         gantt.innerHTML = "<div style='padding:12px'>No date data</div>";
         return;
     }}
@@ -1429,7 +1441,11 @@ function drawTimeline(rows) {{
     const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const todayX = daysBetween(minDate, todayDate) * DW;
 
+    currentTodayX = null;
+
     if (todayX >= 0 && todayX <= width) {{
+        currentTodayX = todayX;
+
         const line = document.createElement("div");
         line.className = "today-line";
         line.style.left = todayX + "px";
@@ -1595,6 +1611,7 @@ function collapseAll() {{
 function changeScale() {{
     scaleMode = document.querySelector("#scaleSelect").value;
     drawTimeline(getDisplayedGridRows());
+    setTimeout(scrollGanttToToday, 0);
 }}
 
 function changeViewMode() {{
@@ -1621,6 +1638,7 @@ function changeViewMode() {{
     setTimeout(() => {{
         gridApi.sizeColumnsToFit();
         drawTimeline(getDisplayedGridRows());
+        scrollGanttToToday();
     }}, 0);
 }}
 
@@ -1701,6 +1719,7 @@ setTimeout(() => {{
     changeViewMode();
     drawTimeline(getDisplayedGridRows());
     syncVerticalScrollSetup();
+    scrollGanttToToday();
 }}, 0);
 </script>
 </body>
