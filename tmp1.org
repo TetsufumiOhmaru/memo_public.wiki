@@ -331,7 +331,7 @@ html = f"""
 :root {{
     --row-height: 30px;
     --header-height: 46px;
-    --gantt-label-width: 155px;
+    --gantt-label-width: 230px;
 }}
 
 body {{
@@ -564,8 +564,8 @@ button, select {{
     text-overflow: ellipsis;
 }}
 
-.gantt-row-label-assignee {{
-    color: #555;
+.gantt-row-label-summary {{
+    color: #222;
     overflow: hidden;
     text-overflow: ellipsis;
 }}
@@ -898,7 +898,11 @@ let gridScrollEl = null;
 
 const ROW_HEIGHT = 30;
 const HEADER_HEIGHT = 46;
-const GANTT_LABEL_WIDTH = 155;
+const GANTT_LABEL_WIDTH_GANTT_ONLY = 230;
+
+function ganttLabelWidth() {{
+    return viewMode === "gantt" ? GANTT_LABEL_WIDTH_GANTT_ONLY : 0;
+}}
 
 if (defaultSettings.expanded === "all") {{
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
@@ -940,10 +944,6 @@ function dateMaxStr(...vals) {{
     const filtered = vals.filter(v => v);
     if (filtered.length === 0) return "";
     return filtered.sort()[filtered.length - 1];
-}}
-
-function timelineX(minDate, d) {{
-    return GANTT_LABEL_WIDTH + daysBetween(minDate, d) * dayWidth();
 }}
 
 function daysBetween(a, b) {{
@@ -1440,7 +1440,7 @@ function drawRangeBar(rowDiv, r, minDate, rangeStart, rangeEnd, DW, className, t
     const e = parseDate(rangeEnd);
     if (!s || !e || e < s) return;
 
-    const x = GANTT_LABEL_WIDTH + daysBetween(minDate, s) * DW;
+    const x = ganttLabelWidth() + daysBetween(minDate, s) * DW;
     const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
 
     const bar = document.createElement("div");
@@ -1468,6 +1468,7 @@ function drawTimeline(rows) {{
     gantt.innerHTML = "";
 
     const DW = dayWidth();
+    const labelWidth = ganttLabelWidth();
 
     const datedFromTasks = rows
         .map(r => {{
@@ -1514,7 +1515,7 @@ function drawTimeline(rows) {{
 
     const totalDays = daysBetween(minDate, maxDate) + 1;
     const timelineWidth = totalDays * DW;
-    const width = Math.max(GANTT_LABEL_WIDTH + timelineWidth, GANTT_LABEL_WIDTH + 520);
+    const width = Math.max(labelWidth + timelineWidth, labelWidth + 520);
     const height = HEADER_HEIGHT + rows.length * ROW_HEIGHT;
 
     gantt.style.width = width + "px";
@@ -1525,15 +1526,17 @@ function drawTimeline(rows) {{
     header.style.width = width + "px";
     gantt.appendChild(header);
 
-    const fixedHeader = document.createElement("div");
-    fixedHeader.className = "gantt-fixed-header";
-    fixedHeader.textContent = "Issue / Assignee";
-    header.appendChild(fixedHeader);
+    if (viewMode === "gantt") {{
+        const fixedHeader = document.createElement("div");
+        fixedHeader.className = "gantt-fixed-header";
+        fixedHeader.textContent = "Issue / Assignee / Summary";
+        header.appendChild(fixedHeader);
+    }}
 
     let curLabel = labelStepStart(minDate);
 
     while (curLabel <= maxDate) {{
-        const x = GANTT_LABEL_WIDTH + daysBetween(minDate, curLabel) * DW;
+        const x = labelWidth + daysBetween(minDate, curLabel) * DW;
 
         const label = document.createElement("div");
         label.className = "time-label";
@@ -1552,7 +1555,7 @@ function drawTimeline(rows) {{
             if (d.getDay() === 0 || d.getDay() === 6) {{
                 const w = document.createElement("div");
                 w.className = "weekend";
-                w.style.left = (GANTT_LABEL_WIDTH + i * DW) + "px";
+                w.style.left = (labelWidth + i * DW) + "px";
                 w.style.width = DW + "px";
                 gantt.appendChild(w);
             }}
@@ -1561,11 +1564,11 @@ function drawTimeline(rows) {{
 
     const today = new Date();
     const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const todayX = GANTT_LABEL_WIDTH + daysBetween(minDate, todayDate) * DW;
+    const todayX = labelWidth + daysBetween(minDate, todayDate) * DW;
 
     currentTodayX = null;
 
-    if (todayX >= GANTT_LABEL_WIDTH && todayX <= width) {{
+    if (todayX >= labelWidth && todayX <= width) {{
         currentTodayX = todayX;
 
         const line = document.createElement("div");
@@ -1590,19 +1593,22 @@ function drawTimeline(rows) {{
         rowDiv.addEventListener("click", () => selectIssue(r.id, true));
         gantt.appendChild(rowDiv);
 
-        const rowLabel = document.createElement("div");
-        rowLabel.className = "gantt-row-label";
         const assignee = r.assignee && r.assignee !== "Unassigned" ? r.assignee : "";
-        rowLabel.innerHTML = `
-            <div class="gantt-row-label-key">${{r.id}}</div>
-            <div class="gantt-row-label-assignee">${{assignee}}</div>
-        `;
-        rowLabel.addEventListener("click", ev => {{
-            ev.stopPropagation();
-            selectIssue(r.id, true);
-            openDescriptionModal(r.id);
-        }});
-        rowDiv.appendChild(rowLabel);
+
+        if (viewMode === "gantt") {{
+            const rowLabel = document.createElement("div");
+            rowLabel.className = "gantt-row-label";
+            rowLabel.innerHTML = `
+                <div class="gantt-row-label-key">${{r.id}}${{assignee ? " / " + assignee : ""}}</div>
+                <div class="gantt-row-label-summary">${{r.summary}}</div>
+            `;
+            rowLabel.addEventListener("click", ev => {{
+                ev.stopPropagation();
+                selectIssue(r.id, true);
+                openDescriptionModal(r.id);
+            }});
+            rowDiv.appendChild(rowLabel);
+        }}
 
         const hasTaskDates = Boolean(r.start && r.end);
         const taskStart = r.start;
@@ -1641,7 +1647,7 @@ function drawTimeline(rows) {{
         const e = parseDate(displayEnd);
 
         if (s && e && e >= s) {{
-            const x = GANTT_LABEL_WIDTH + daysBetween(minDate, s) * DW;
+            const x = labelWidth + daysBetween(minDate, s) * DW;
             const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
 
             const bar = document.createElement("div");
@@ -1673,7 +1679,7 @@ function drawTimeline(rows) {{
             const md = parseDate(ms.date);
             if (!md) return;
 
-            const mx = GANTT_LABEL_WIDTH + daysBetween(minDate, md) * DW;
+            const mx = labelWidth + daysBetween(minDate, md) * DW;
             const labelClass = msIndex % 2 === 0 ? "top" : "bottom";
 
             const marker = document.createElement("div");
