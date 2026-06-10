@@ -13,6 +13,8 @@ JIRA_BASE_URL = "https://iiiiii-jira.atlassian.net"
 
 DEFAULT_SETTINGS = {
     "topFilter": "",
+    "includeFilter": "",
+    "excludeFilter": "",
     "epicFilter": "",
     "storyFilter": "",
     "subtaskFilter": "",
@@ -379,6 +381,10 @@ input {{
     padding: 3px 5px;
     width: 92px;
     font-size: 11px;
+}}
+
+.filter-wide {{
+    width: 135px;
 }}
 
 button, select {{
@@ -794,6 +800,8 @@ button, select {{
 <body>
 <div id="toolbar">
     <span class="toolbar-label">All</span><input id="filterText" placeholder="All" />
+    <span class="toolbar-label">Include</span><input id="includeFilterText" class="filter-wide" placeholder="A,B,C = OR" />
+    <span class="toolbar-label">Exclude</span><input id="excludeFilterText" class="filter-wide" placeholder="old,hold = NOT" />
     <span class="toolbar-label">Epic</span><input id="epicFilterText" placeholder="Epic" />
     <span class="toolbar-label">Story</span><input id="storyFilterText" placeholder="Story" />
     <span class="toolbar-label">Sub</span><input id="subtaskFilterText" placeholder="Sub" />
@@ -871,6 +879,8 @@ let byId = Object.fromEntries(allRows.map(r => [r.id, r]));
 
 let expanded = new Set();
 let filterText = defaultSettings.topFilter || "";
+let includeFilterText = defaultSettings.includeFilter || "";
+let excludeFilterText = defaultSettings.excludeFilter || "";
 let epicFilterText = defaultSettings.epicFilter || "";
 let storyFilterText = defaultSettings.storyFilter || "";
 let subtaskFilterText = defaultSettings.subtaskFilter || "";
@@ -911,6 +921,8 @@ if (defaultSettings.expanded === "all") {{
 }}
 
 document.querySelector("#filterText").value = filterText;
+document.querySelector("#includeFilterText").value = includeFilterText;
+document.querySelector("#excludeFilterText").value = excludeFilterText;
 document.querySelector("#epicFilterText").value = epicFilterText;
 document.querySelector("#storyFilterText").value = storyFilterText;
 document.querySelector("#subtaskFilterText").value = subtaskFilterText;
@@ -981,14 +993,14 @@ function fmtYear(d) {{
     return String(d.getFullYear());
 }}
 
-function containsText(value, text) {{
-    if (!text) return true;
-    return String(value || "").toLowerCase().includes(text.toLowerCase());
+function splitTerms(text) {{
+    return String(text || "")
+        .split(/[,\n]/)
+        .map(x => x.trim().toLowerCase())
+        .filter(x => x.length > 0);
 }}
 
-function rowMatchesAll(row, text) {{
-    if (!text) return true;
-    text = text.toLowerCase();
+function searchableText(row) {{
     return [
         row.id,
         row.type,
@@ -1003,7 +1015,33 @@ function rowMatchesAll(row, text) {{
         row.epicSummary,
         row.storySummary,
         row.subtaskSummary
-    ].join(" ").toLowerCase().includes(text);
+    ].join(" ").toLowerCase();
+}}
+
+function containsText(value, text) {{
+    if (!text) return true;
+    return String(value || "").toLowerCase().includes(text.toLowerCase());
+}}
+
+function rowMatchesAll(row, text) {{
+    if (!text) return true;
+    return searchableText(row).includes(text.toLowerCase());
+}}
+
+function rowMatchesIncludeExclude(row) {{
+    const text = searchableText(row);
+    const includes = splitTerms(includeFilterText);
+    const excludes = splitTerms(excludeFilterText);
+
+    if (includes.length > 0 && !includes.some(term => text.includes(term))) {{
+        return false;
+    }}
+
+    if (excludes.length > 0 && excludes.some(term => text.includes(term))) {{
+        return false;
+    }}
+
+    return true;
 }}
 
 function rowMatchesIssueTypeFilters(row) {{
@@ -1015,6 +1053,7 @@ function rowMatchesIssueTypeFilters(row) {{
 
 function rowMatches(row) {{
     if (msOnly && !row.hasMsBlock) return false;
+    if (!rowMatchesIncludeExclude(row)) return false;
     return rowMatchesAll(row, filterText) && rowMatchesIssueTypeFilters(row);
 }}
 
@@ -1120,10 +1159,22 @@ function sortFlatTreeRows(rows, mode) {{
     return out;
 }}
 
+function hasAnyFilter() {{
+    return Boolean(
+        filterText ||
+        includeFilterText ||
+        excludeFilterText ||
+        epicFilterText ||
+        storyFilterText ||
+        subtaskFilterText ||
+        msOnly
+    );
+}}
+
 function buildVisibleRows() {{
     let allowedIds = null;
     let matchedSet = null;
-    const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText || msOnly;
+    const anyFilter = hasAnyFilter();
 
     if (anyFilter) {{
         const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
@@ -1265,7 +1316,7 @@ const gridOptions = {{
 
     getRowClass: params => {{
         const classes = [];
-        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText || msOnly;
+        const anyFilter = hasAnyFilter();
 
         if (anyFilter && !params.data.filterMatched) classes.push("dim-row");
         if (params.data && params.data.id === selectedId) classes.push("selected-grid-row");
@@ -1579,7 +1630,7 @@ function drawTimeline(rows) {{
 
     rows.forEach((r, idx) => {{
         const rowDiv = document.createElement("div");
-        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText || msOnly;
+        const anyFilter = hasAnyFilter();
 
         rowDiv.className =
             "timeline-row"
@@ -1736,6 +1787,8 @@ function toggleRow(id) {{
 
 function applyFilter() {{
     filterText = document.querySelector("#filterText").value.trim();
+    includeFilterText = document.querySelector("#includeFilterText").value.trim();
+    excludeFilterText = document.querySelector("#excludeFilterText").value.trim();
     epicFilterText = document.querySelector("#epicFilterText").value.trim();
     storyFilterText = document.querySelector("#storyFilterText").value.trim();
     subtaskFilterText = document.querySelector("#subtaskFilterText").value.trim();
@@ -1747,12 +1800,16 @@ function applyFilter() {{
 
 function clearFilter() {{
     filterText = "";
+    includeFilterText = "";
+    excludeFilterText = "";
     epicFilterText = "";
     storyFilterText = "";
     subtaskFilterText = "";
     msOnly = false;
 
     document.querySelector("#filterText").value = "";
+    document.querySelector("#includeFilterText").value = "";
+    document.querySelector("#excludeFilterText").value = "";
     document.querySelector("#epicFilterText").value = "";
     document.querySelector("#storyFilterText").value = "";
     document.querySelector("#subtaskFilterText").value = "";
@@ -1818,6 +1875,8 @@ function changeIssueSort() {{
 function collectSettings() {{
     return {{
         topFilter: document.querySelector("#filterText").value.trim(),
+        includeFilter: document.querySelector("#includeFilterText").value.trim(),
+        excludeFilter: document.querySelector("#excludeFilterText").value.trim(),
         epicFilter: document.querySelector("#epicFilterText").value.trim(),
         storyFilter: document.querySelector("#storyFilterText").value.trim(),
         subtaskFilter: document.querySelector("#subtaskFilterText").value.trim(),
@@ -1862,7 +1921,14 @@ function saveSettings() {{
     setTimeout(() => status.textContent = "", 2500);
 }}
 
-["filterText", "epicFilterText", "storyFilterText", "subtaskFilterText"].forEach(id => {{
+[
+    "filterText",
+    "includeFilterText",
+    "excludeFilterText",
+    "epicFilterText",
+    "storyFilterText",
+    "subtaskFilterText"
+].forEach(id => {{
     const el = document.querySelector("#" + id);
 
     el.addEventListener("keydown", ev => {{
