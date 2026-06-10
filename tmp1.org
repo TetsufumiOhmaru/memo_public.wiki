@@ -102,11 +102,7 @@ def parse_ms_block(description):
     text = str(description or "")
     m = re.search(r"\[MS\](.*?)\[/MS\]", text, flags=re.S | re.I)
     if not m:
-        return {
-            "hasMsBlock": False,
-            "taskSize": "",
-            "milestones": []
-        }
+        return {"hasMsBlock": False, "taskSize": "", "milestones": []}
 
     block = m.group(1)
     task_size = ""
@@ -140,11 +136,7 @@ def parse_ms_block(description):
                 "status": status.lower()
             })
 
-    return {
-        "hasMsBlock": True,
-        "taskSize": task_size,
-        "milestones": milestones
-    }
+    return {"hasMsBlock": True, "taskSize": task_size, "milestones": milestones}
 
 
 def compute_next_milestone(milestones):
@@ -267,7 +259,6 @@ def max_date(a, b):
 
 def compute_rollup_dates(key):
     item = items[key]
-
     s = item["start"] or item["msStart"]
     e = item["end"] or item["msEnd"]
 
@@ -396,6 +387,14 @@ button, select {{
     --ag-header-height: var(--header-height);
     --ag-row-height: var(--row-height);
     --ag-font-size: 12px;
+}}
+
+.ag-theme-quartz .ag-cell {{
+    border-right: 1px solid rgba(0, 0, 0, 0.08);
+}}
+
+.ag-theme-quartz .ag-header-cell {{
+    border-right: 1px solid rgba(0, 0, 0, 0.10);
 }}
 
 .issue-cell {{
@@ -637,6 +636,20 @@ button, select {{
     margin-left: 1px;
 }}
 
+.ms-only-label {{
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 10px;
+    color: #555;
+    margin-left: 2px;
+}}
+
+.ms-only-label input {{
+    width: auto;
+    margin: 0;
+}}
+
 #saveStatus {{
     color: #555;
     font-size: 11px;
@@ -718,9 +731,11 @@ button, select {{
     <span class="toolbar-label">Story</span><input id="storyFilterText" placeholder="Story" />
     <span class="toolbar-label">Sub</span><input id="subtaskFilterText" placeholder="Sub" />
 
-    <label class="toolbar-label"><input type="checkbox" id="msOnlyCheckbox" onchange="applyFilter()"> MS only</label>
+    <label class="ms-only-label">
+        <input type="checkbox" id="msOnlyCheckbox" onchange="applyFilter()">
+        MS only
+    </label>
 
-    <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
     <button onclick="toggleColumnsMenu()">Cols</button>
 
@@ -1662,8 +1677,14 @@ function saveSettings() {{
 }}
 
 ["filterText", "epicFilterText", "storyFilterText", "subtaskFilterText"].forEach(id => {{
-    document.querySelector("#" + id).addEventListener("keydown", ev => {{
+    const el = document.querySelector("#" + id);
+
+    el.addEventListener("keydown", ev => {{
         if (ev.key === "Enter") applyFilter();
+    }});
+
+    el.addEventListener("change", () => {{
+        applyFilter();
     }});
 }});
 
