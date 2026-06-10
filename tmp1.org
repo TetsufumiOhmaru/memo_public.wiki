@@ -5,7 +5,7 @@ import sys
 import webbrowser
 import re
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, date
 
 CSV_FILE = "Jira.csv"
 OUT_FILE = "jira_timeline.html"
@@ -16,6 +16,7 @@ DEFAULT_SETTINGS = {
     "epicFilter": "",
     "storyFilter": "",
     "subtaskFilter": "",
+    "msOnly": False,
     "scaleMode": "month",
     "viewMode": "both",
     "issueSortMode": "date",
@@ -24,6 +25,9 @@ DEFAULT_SETTINGS = {
     "columnFilterModel": {},
     "sortModel": [],
     "visibleColumns": {
+        "taskSize": True,
+        "nextMilestone": True,
+        "day2nms": True,
         "status": True,
         "assignee": True,
         "start": True,
@@ -94,16 +98,31 @@ def normalize_date(x):
     return dt.strftime("%Y-%m-%d")
 
 
-def parse_milestones(description):
+def parse_ms_block(description):
     text = str(description or "")
     m = re.search(r"\[MS\](.*?)\[/MS\]", text, flags=re.S | re.I)
     if not m:
-        return []
+        return {
+            "hasMsBlock": False,
+            "taskSize": "",
+            "milestones": []
+        }
 
-    out = []
-    for line in m.group(1).splitlines():
+    block = m.group(1)
+    task_size = ""
+    milestones = []
+
+    for line in block.splitlines():
         line = line.strip()
-        if not line or "|" not in line:
+        if not line:
+            continue
+
+        size_match = re.match(r"^SIZE\s*=\s*(.+)$", line, flags=re.I)
+        if size_match:
+            task_size = size_match.group(1).strip()
+            continue
+
+        if "|" not in line:
             continue
 
         parts = [p.strip() for p in line.split("|")]
@@ -111,17 +130,42 @@ def parse_milestones(description):
             continue
 
         name = parts[0]
-        date = normalize_date(parts[1])
+        ms_date = normalize_date(parts[1])
         status = parts[2] if len(parts) >= 3 else "open"
 
-        if name and date:
-            out.append({
+        if name and ms_date:
+            milestones.append({
                 "name": name,
-                "date": date,
+                "date": ms_date,
                 "status": status.lower()
             })
 
-    return out
+    return {
+        "hasMsBlock": True,
+        "taskSize": task_size,
+        "milestones": milestones
+    }
+
+
+def compute_next_milestone(milestones):
+    open_ms = [
+        ms for ms in milestones
+        if ms.get("status", "").lower() != "done" and ms.get("date")
+    ]
+
+    if not open_ms:
+        return "", "", ""
+
+    open_ms.sort(key=lambda x: x["date"])
+    next_ms = open_ms[0]
+
+    try:
+        d = datetime.strptime(next_ms["date"], "%Y-%m-%d").date()
+        day2nms = (d - date.today()).days
+    except ValueError:
+        day2nms = ""
+
+    return next_ms["name"], next_ms["date"], day2nms
 
 
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
@@ -146,6 +190,15 @@ for _, r in df.iterrows():
         continue
 
     description = str(r[col_description])
+    ms_info = parse_ms_block(description)
+    next_ms_name, next_ms_date, day2nms = compute_next_milestone(ms_info["milestones"])
+
+    ms_dates = [ms["date"] for ms in ms_info["milestones"] if ms.get("date")]
+    ms_start = min(ms_dates) if ms_dates else ""
+    ms_end = max(ms_dates) if ms_dates else ""
+
+    start = normalize_date(r[col_start])
+    end = normalize_date(r[col_end])
 
     items[key] = {
         "id": key,
@@ -155,12 +208,19 @@ for _, r in df.iterrows():
         "parent": str(r[col_parent]).strip(),
         "status": str(r[col_status]).strip(),
         "assignee": str(r[col_assignee]).strip(),
-        "start": normalize_date(r[col_start]),
-        "end": normalize_date(r[col_end]),
+        "start": start,
+        "end": end,
+        "msStart": ms_start,
+        "msEnd": ms_end,
         "labels": str(r[col_labels]).strip(),
         "priority": str(r[col_priority]).strip(),
         "description": description,
-        "milestones": parse_milestones(description),
+        "hasMsBlock": ms_info["hasMsBlock"],
+        "taskSize": ms_info["taskSize"],
+        "milestones": ms_info["milestones"],
+        "nextMilestone": next_ms_name,
+        "nextMilestoneDate": next_ms_date,
+        "day2nms": day2nms,
     }
 
 children = {k: [] for k in items}
@@ -185,7 +245,7 @@ def base_sort_key(k):
     x = items[k]
     return (
         type_order.get(x["type"], 9),
-        x["start"] or "9999-99-99",
+        x["start"] or x["msStart"] or "9999-99-99",
         x["id"],
     )
 
@@ -207,8 +267,9 @@ def max_date(a, b):
 
 def compute_rollup_dates(key):
     item = items[key]
-    s = item["start"]
-    e = item["end"]
+
+    s = item["start"] or item["msStart"]
+    e = item["end"] or item["msEnd"]
 
     for child in children[key]:
         cs, ce = compute_rollup_dates(child)
@@ -403,6 +464,17 @@ button, select {{
 
 .selected-grid-row {{
     background: #fff3bf !important;
+}}
+
+.day2nms-overdue {{
+    color: #de350b;
+    font-weight: 700;
+}}
+
+.day2nms-soon {{
+    background: #fff3bf;
+    color: #7a5d00;
+    font-weight: 700;
 }}
 
 .timeline-header {{
@@ -646,6 +718,8 @@ button, select {{
     <span class="toolbar-label">Story</span><input id="storyFilterText" placeholder="Story" />
     <span class="toolbar-label">Sub</span><input id="subtaskFilterText" placeholder="Sub" />
 
+    <label class="toolbar-label"><input type="checkbox" id="msOnlyCheckbox" onchange="applyFilter()"> MS only</label>
+
     <button onclick="applyFilter()">Filter</button>
     <button onclick="clearFilter()">Clear</button>
     <button onclick="toggleColumnsMenu()">Cols</button>
@@ -656,6 +730,7 @@ button, select {{
         <option value="status">Sort: status</option>
         <option value="assignee">Sort: assignee</option>
         <option value="priority">Sort: priority</option>
+        <option value="day2nms">Sort: Day2NMS</option>
     </select>
 
     <button onclick="expandAll()">Expand</button>
@@ -679,6 +754,9 @@ button, select {{
 </div>
 
 <div id="columnsMenu">
+    <label><input type="checkbox" id="col_taskSize" onchange="applyColumnVisibility()"> Task size</label>
+    <label><input type="checkbox" id="col_nextMilestone" onchange="applyColumnVisibility()"> Next milestone</label>
+    <label><input type="checkbox" id="col_day2nms" onchange="applyColumnVisibility()"> Day2NMS</label>
     <label><input type="checkbox" id="col_status" onchange="applyColumnVisibility()"> Status</label>
     <label><input type="checkbox" id="col_assignee" onchange="applyColumnVisibility()"> Assignee</label>
     <label><input type="checkbox" id="col_start" onchange="applyColumnVisibility()"> Start</label>
@@ -714,12 +792,16 @@ let filterText = defaultSettings.topFilter || "";
 let epicFilterText = defaultSettings.epicFilter || "";
 let storyFilterText = defaultSettings.storyFilter || "";
 let subtaskFilterText = defaultSettings.subtaskFilter || "";
+let msOnly = defaultSettings.msOnly || false;
 let scaleMode = defaultSettings.scaleMode || "month";
 let viewMode = defaultSettings.viewMode || "both";
 let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
 
 let visibleColumns = defaultSettings.visibleColumns || {{
+    taskSize: true,
+    nextMilestone: true,
+    day2nms: true,
     status: true,
     assignee: true,
     start: true,
@@ -744,6 +826,7 @@ document.querySelector("#filterText").value = filterText;
 document.querySelector("#epicFilterText").value = epicFilterText;
 document.querySelector("#storyFilterText").value = storyFilterText;
 document.querySelector("#subtaskFilterText").value = subtaskFilterText;
+document.querySelector("#msOnlyCheckbox").checked = msOnly;
 document.querySelector("#scaleSelect").value = scaleMode;
 document.querySelector("#viewModeSelect").value = viewMode;
 document.querySelector("#issueSortSelect").value = issueSortMode;
@@ -814,6 +897,9 @@ function rowMatchesAll(row, text) {{
         row.assignee,
         row.labels,
         row.priority,
+        row.taskSize,
+        row.nextMilestone,
+        row.nextMilestoneDate,
         row.epicSummary,
         row.storySummary,
         row.subtaskSummary
@@ -828,6 +914,7 @@ function rowMatchesIssueTypeFilters(row) {{
 }}
 
 function rowMatches(row) {{
+    if (msOnly && !row.hasMsBlock) return false;
     return rowMatchesAll(row, filterText) && rowMatchesIssueTypeFilters(row);
 }}
 
@@ -903,7 +990,12 @@ function sortFlatTreeRows(rows, mode) {{
             return order[r.priority] || "9";
         }}
 
-        return r.start || r.rollupStart || "9999-99-99";
+        if (mode === "day2nms") {{
+            if (r.day2nms === "" || r.day2nms === null || r.day2nms === undefined) return 999999;
+            return Number(r.day2nms);
+        }}
+
+        return r.start || r.msStart || r.rollupStart || "9999-99-99";
     }}
 
     function cmp(a, b) {{
@@ -931,7 +1023,7 @@ function sortFlatTreeRows(rows, mode) {{
 function buildVisibleRows() {{
     let allowedIds = null;
     let matchedSet = null;
-    const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
+    const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText || msOnly;
 
     if (anyFilter) {{
         const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
@@ -988,6 +1080,25 @@ function issueRenderer(params) {{
     `;
 }}
 
+function day2nmsRenderer(params) {{
+    const v = params.value;
+    if (v === "" || v === null || v === undefined) return "";
+
+    const n = Number(v);
+    let cls = "";
+
+    if (n < 0) cls = "day2nms-overdue";
+    else if (n <= 10) cls = "day2nms-soon";
+
+    return `<span class="${{cls}}">${{n}}</span>`;
+}}
+
+function nextMilestoneRenderer(params) {{
+    const r = params.data;
+    if (!r || !r.nextMilestone) return "";
+    return `${{r.nextMilestone}} ${{r.nextMilestoneDate ? "(" + r.nextMilestoneDate + ")" : ""}}`;
+}}
+
 function getDisplayedGridRows() {{
     const rows = [];
 
@@ -1035,6 +1146,9 @@ const gridOptions = {{
             sortable: false,
             filter: true
         }},
+        {{ field: "taskSize", headerName: "Size", width: 58, filter: true }},
+        {{ field: "nextMilestone", headerName: "Next MS", width: 130, filter: true, cellRenderer: nextMilestoneRenderer }},
+        {{ field: "day2nms", headerName: "Day2NMS", width: 82, filter: true, cellRenderer: day2nmsRenderer }},
         {{ field: "status", headerName: "Status", width: 82, filter: true }},
         {{ field: "assignee", headerName: "Assignee", width: 84, filter: true }},
         {{ field: "start", headerName: "Start", width: 78, filter: true }},
@@ -1051,7 +1165,7 @@ const gridOptions = {{
 
     getRowClass: params => {{
         const classes = [];
-        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
+        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText || msOnly;
 
         if (anyFilter && !params.data.filterMatched) classes.push("dim-row");
         if (params.data && params.data.id === selectedId) classes.push("selected-grid-row");
@@ -1096,19 +1210,38 @@ if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {{
 }}
 
 function initColumnMenu() {{
-    ["status", "assignee", "start", "end", "labels", "priority"].forEach(col => {{
+    [
+        "taskSize",
+        "nextMilestone",
+        "day2nms",
+        "status",
+        "assignee",
+        "start",
+        "end",
+        "labels",
+        "priority"
+    ].forEach(col => {{
         const el = document.querySelector("#col_" + col);
         if (el) el.checked = visibleColumns[col] !== false;
     }});
 }}
 
 function applyColumnVisibility() {{
-    ["status", "assignee", "start", "end", "labels", "priority"].forEach(col => {{
+    [
+        "taskSize",
+        "nextMilestone",
+        "day2nms",
+        "status",
+        "assignee",
+        "start",
+        "end",
+        "labels",
+        "priority"
+    ].forEach(col => {{
         const el = document.querySelector("#col_" + col);
         if (!el) return;
 
         visibleColumns[col] = el.checked;
-
         gridApi.setColumnsVisible([col], el.checked);
     }});
 
@@ -1201,8 +1334,8 @@ function drawTimeline(rows) {{
     const datedFromTasks = rows
         .map(r => ({{
             ...r,
-            s: parseDate(r.start || r.rollupStart),
-            e: parseDate(r.end || r.rollupEnd)
+            s: parseDate(r.start || r.msStart || r.rollupStart),
+            e: parseDate(r.end || r.msEnd || r.rollupEnd)
         }}))
         .filter(r => r.s && r.e && r.e >= r.s);
 
@@ -1290,7 +1423,7 @@ function drawTimeline(rows) {{
 
     rows.forEach((r, idx) => {{
         const rowDiv = document.createElement("div");
-        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText;
+        const anyFilter = filterText || epicFilterText || storyFilterText || subtaskFilterText || msOnly;
 
         rowDiv.className =
             "timeline-row"
@@ -1304,8 +1437,8 @@ function drawTimeline(rows) {{
         rowDiv.addEventListener("click", () => selectIssue(r.id, true));
         gantt.appendChild(rowDiv);
 
-        const displayStart = r.start || r.rollupStart;
-        const displayEnd = r.end || r.rollupEnd;
+        const displayStart = r.start || r.msStart || r.rollupStart;
+        const displayEnd = r.end || r.msEnd || r.rollupEnd;
         const isRollup = (!r.start || !r.end) && displayStart && displayEnd;
 
         const s = parseDate(displayStart);
@@ -1407,6 +1540,7 @@ function applyFilter() {{
     epicFilterText = document.querySelector("#epicFilterText").value.trim();
     storyFilterText = document.querySelector("#storyFilterText").value.trim();
     subtaskFilterText = document.querySelector("#subtaskFilterText").value.trim();
+    msOnly = document.querySelector("#msOnlyCheckbox").checked;
 
     expandAncestorsOfMatchedRows();
     refresh();
@@ -1417,11 +1551,13 @@ function clearFilter() {{
     epicFilterText = "";
     storyFilterText = "";
     subtaskFilterText = "";
+    msOnly = false;
 
     document.querySelector("#filterText").value = "";
     document.querySelector("#epicFilterText").value = "";
     document.querySelector("#storyFilterText").value = "";
     document.querySelector("#subtaskFilterText").value = "";
+    document.querySelector("#msOnlyCheckbox").checked = false;
 
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
 
@@ -1484,6 +1620,7 @@ function collectSettings() {{
         epicFilter: document.querySelector("#epicFilterText").value.trim(),
         storyFilter: document.querySelector("#storyFilterText").value.trim(),
         subtaskFilter: document.querySelector("#subtaskFilterText").value.trim(),
+        msOnly: document.querySelector("#msOnlyCheckbox").checked,
         scaleMode: document.querySelector("#scaleSelect").value,
         viewMode: document.querySelector("#viewModeSelect").value,
         issueSortMode: document.querySelector("#issueSortSelect").value,
