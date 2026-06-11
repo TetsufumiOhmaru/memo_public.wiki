@@ -156,6 +156,9 @@ def compute_next_milestone(milestones):
     return next_ms["name"], next_ms["date"]
 
 
+csv_path = Path(CSV_FILE)
+csv_mtime = datetime.fromtimestamp(csv_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
 
 col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
@@ -717,6 +720,13 @@ button, select {{
     margin: 0;
 }}
 
+.csv-date {{
+    margin-left: auto;
+    font-size: 10px;
+    color: #888;
+    white-space: nowrap;
+}}
+
 #saveStatus {{
     color: #555;
     font-size: 11px;
@@ -835,6 +845,7 @@ button, select {{
 
     <button onclick="saveSettings()">Save</button>
     <span id="saveStatus"></span>
+    <span class="csv-date">CSV: {csv_mtime}</span>
 </div>
 
 <div id="columnsMenu">
