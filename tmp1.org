@@ -1,11 +1,13 @@
 ```
-import pandas as pd
+import calendar
 import json
+import re
 import sys
 import webbrowser
-import re
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
 
 CSV_FILE = "Jira.csv"
 OUT_FILE = "jira_timeline.html"
@@ -36,8 +38,8 @@ DEFAULT_SETTINGS = {
         "start": True,
         "end": True,
         "labels": False,
-        "priority": False
-    }
+        "priority": False,
+    },
 }
 
 if len(sys.argv) >= 2:
@@ -59,13 +61,21 @@ def merge_duplicate_columns(df, base_name):
         df[base_name] = ""
         return base_name
 
-    df[base_name + "_merged"] = (
+    merged = base_name + "_merged"
+    df[merged] = (
         df[cols]
         .fillna("")
         .astype(str)
         .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
     )
-    return base_name + "_merged"
+    return merged
+
+
+def clamp_ymd(year, month, day):
+    month = max(1, min(12, int(month)))
+    last_day = calendar.monthrange(int(year), month)[1]
+    day = max(1, min(last_day, int(day)))
+    return f"{int(year):04d}-{month:02d}-{day:02d}"
 
 
 def normalize_date(x):
@@ -76,16 +86,19 @@ def normalize_date(x):
     m = re.match(r"^\d-(\d{2})-(\d{2})-(\d{2})$", s)
     if m:
         yy, mm, dd = m.groups()
-        return f"20{yy}-{mm}-{dd}"
+        return clamp_ymd(2000 + int(yy), int(mm), int(dd))
+
+    m = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$", s)
+    if m:
+        yyyy, mm, dd = m.groups()
+        return clamp_ymd(int(yyyy), int(mm), int(dd))
 
     formats = [
-        "%Y-%m-%d",
         "%d/%b/%y",
         "%d/%b/%Y",
         "%d-%b-%y",
         "%d-%b-%Y",
         "%m/%d/%Y",
-        "%Y/%m/%d",
         "%y-%m-%d",
     ]
 
@@ -105,11 +118,17 @@ def parse_ms_block(description):
     text = str(description or "")
     m = re.search(r"\[MS\](.*?)\[/MS\]", text, flags=re.S | re.I)
     if not m:
-        return {"hasMsBlock": False, "taskSize": "", "milestones": []}
+        return {
+            "hasMsBlock": False,
+            "taskSize": "",
+            "milestones": [],
+            "subMilestones": [],
+        }
 
     block = m.group(1)
     task_size = ""
     milestones = []
+    sub_milestones = []
     current_main = None
 
     for raw_line in block.splitlines():
@@ -142,16 +161,23 @@ def parse_ms_block(description):
             "name": name,
             "date": ms_date,
             "status": status.lower(),
-            "sub": []
+            "sub": [],
         }
 
-        if is_sub and current_main is not None:
-            current_main["sub"].append(ms_obj)
+        if is_sub:
+            sub_milestones.append(ms_obj)
+            if current_main is not None:
+                current_main["sub"].append(ms_obj)
         else:
             milestones.append(ms_obj)
             current_main = ms_obj
 
-    return {"hasMsBlock": True, "taskSize": task_size, "milestones": milestones}
+    return {
+        "hasMsBlock": True,
+        "taskSize": task_size,
+        "milestones": milestones,
+        "subMilestones": sub_milestones,
+    }
 
 
 def compute_next_milestone(milestones):
@@ -159,14 +185,10 @@ def compute_next_milestone(milestones):
         ms for ms in milestones
         if ms.get("status", "").lower() != "done" and ms.get("date")
     ]
-
     if not open_ms:
         return "", ""
-
     open_ms.sort(key=lambda x: x["date"])
-    next_ms = open_ms[0]
-
-    return next_ms["name"], next_ms["date"]
+    return open_ms[0]["name"], open_ms[0]["date"]
 
 
 csv_path = Path(CSV_FILE)
@@ -198,8 +220,11 @@ for _, r in df.iterrows():
     next_ms_name, next_ms_date = compute_next_milestone(ms_info["milestones"])
 
     ms_dates = [ms["date"] for ms in ms_info["milestones"] if ms.get("date")]
-    ms_start = min(ms_dates) if ms_dates else ""
-    ms_end = max(ms_dates) if ms_dates else ""
+    sub_dates = [ms["date"] for ms in ms_info["subMilestones"] if ms.get("date")]
+    all_ms_dates = ms_dates + sub_dates
+
+    ms_start = min(all_ms_dates) if all_ms_dates else ""
+    ms_end = max(all_ms_dates) if all_ms_dates else ""
 
     start = normalize_date(r[col_start])
     end = normalize_date(r[col_end])
@@ -222,6 +247,7 @@ for _, r in df.iterrows():
         "hasMsBlock": ms_info["hasMsBlock"],
         "taskSize": ms_info["taskSize"],
         "milestones": ms_info["milestones"],
+        "subMilestones": ms_info["subMilestones"],
         "nextMilestone": next_ms_name,
         "nextMilestoneDate": next_ms_date,
         "day2nms": "",
@@ -237,13 +263,7 @@ for key, item in items.items():
     else:
         roots.append(key)
 
-type_order = {
-    "Epic": 0,
-    "Story": 1,
-    "Task": 2,
-    "Sub-task": 3,
-    "Subtask": 3,
-}
+type_order = {"Epic": 0, "Story": 1, "Task": 2, "Sub-task": 3, "Subtask": 3}
 
 
 def base_sort_key(k):
@@ -284,7 +304,6 @@ def compute_rollup_dates(key):
     item["rollupStart"] = s
     item["rollupEnd"] = e
     item["isRollupOnly"] = (not item["start"] or not item["end"]) and bool(s and e)
-
     return s, e
 
 
@@ -328,7 +347,7 @@ def build_flat_rows():
 
 row_data = build_flat_rows()
 
-html = f"""
+html = r"""
 <!DOCTYPE html>
 <html>
 <head>
@@ -340,19 +359,19 @@ html = f"""
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
 
 <style>
-:root {{
+:root {
     --row-height: 30px;
     --header-height: 46px;
     --gantt-label-width: 230px;
-}}
+}
 
-body {{
+body {
     margin: 0;
     font-family: Arial, sans-serif;
     font-size: 12px;
-}}
+}
 
-#toolbar {{
+#toolbar {
     height: 58px;
     display: flex;
     gap: 5px;
@@ -361,141 +380,141 @@ body {{
     border-bottom: 1px solid #ccc;
     flex-wrap: wrap;
     box-sizing: border-box;
-}}
+}
 
-#main {{
+#main {
     display: flex;
     height: calc(100vh - 58px);
-}}
+}
 
-#grid {{
+#grid {
     width: 48%;
     height: 100%;
-}}
+}
 
-#gantt_area {{
+#gantt_area {
     width: 52%;
     height: 100%;
     overflow: auto;
     border-left: 1px solid #ccc;
     position: relative;
     box-sizing: border-box;
-}}
+}
 
-#gantt {{
+#gantt {
     position: relative;
     min-width: 520px;
-}}
+}
 
-input {{
+input {
     padding: 3px 5px;
     width: 92px;
     font-size: 11px;
-}}
+}
 
-.filter-wide {{
+.filter-wide {
     width: 135px;
-}}
+}
 
-button, select {{
+button, select {
     padding: 3px 6px;
     font-size: 11px;
-}}
+}
 
-.ag-theme-quartz {{
+.ag-theme-quartz {
     --ag-header-height: var(--header-height);
     --ag-row-height: var(--row-height);
     --ag-font-size: 12px;
-}}
+}
 
-.ag-theme-quartz .ag-cell {{
+.ag-theme-quartz .ag-cell {
     border-right: 1px solid rgba(0, 0, 0, 0.08);
-}}
+}
 
-.ag-theme-quartz .ag-header-cell {{
+.ag-theme-quartz .ag-header-cell {
     border-right: 1px solid rgba(0, 0, 0, 0.10);
-}}
+}
 
-.issue-cell {{
+.issue-cell {
     display: flex;
     align-items: center;
     gap: 5px;
     white-space: nowrap;
-    height: var(--row-height);
-    line-height: var(--row-height);
-}}
+    height: 100%;
+    line-height: 1.2;
+}
 
-.issue-key {{
+.issue-key {
     color: #0052cc;
     font-size: 11px;
     min-width: 62px;
     text-decoration: none;
     font-weight: 600;
-}}
+}
 
-.issue-key:hover, .summary-link:hover {{
+.issue-key:hover, .summary-link:hover {
     text-decoration: underline;
-}}
+}
 
-.summary-link {{
+.summary-link {
     overflow: hidden;
     text-overflow: ellipsis;
     cursor: pointer;
     color: #172b4d;
-}}
+}
 
-.badge {{
+.badge {
     font-size: 10px;
     padding: 1px 4px;
     border-radius: 4px;
     background: #eee;
     line-height: 14px;
-}}
+}
 
-.badge-epic {{
+.badge-epic {
     background: #d8c7ff;
-}}
+}
 
-.badge-story {{
+.badge-story {
     background: #cce5ff;
-}}
+}
 
-.badge-sub {{
+.badge-sub {
     background: #e2f0d9;
-}}
+}
 
-.toggle {{
+.toggle {
     cursor: pointer;
     width: 13px;
     display: inline-block;
     color: #444;
-}}
+}
 
-.toggle-empty {{
+.toggle-empty {
     width: 13px;
     display: inline-block;
-}}
+}
 
-.dim-row {{
+.dim-row {
     opacity: 0.38;
-}}
+}
 
-.selected-grid-row {{
+.selected-grid-row {
     background: #fff3bf !important;
-}}
+}
 
-.day2nms-overdue {{
+.day2nms-overdue {
     color: #de350b;
     font-weight: 700;
-}}
+}
 
-.day2nms-soon {{
+.day2nms-soon {
     background: #fff3bf;
     color: #7a5d00;
     font-weight: 700;
-}}
+}
 
-.timeline-header {{
+.timeline-header {
     position: sticky;
     top: 0;
     height: var(--header-height);
@@ -503,9 +522,9 @@ button, select {{
     border-bottom: 1px solid #ccc;
     z-index: 10;
     box-sizing: border-box;
-}}
+}
 
-.gantt-fixed-header {{
+.gantt-fixed-header {
     position: sticky;
     left: 0;
     top: 0;
@@ -518,9 +537,9 @@ button, select {{
     font-size: 10px;
     color: #555;
     padding: 5px 6px;
-}}
+}
 
-.time-label {{
+.time-label {
     position: absolute;
     top: 4px;
     font-size: 10px;
@@ -531,29 +550,27 @@ button, select {{
     box-sizing: border-box;
     line-height: 13px;
     white-space: pre-line;
-}}
+}
 
-.timeline-row {{
+.timeline-row {
     position: absolute;
-    height: var(--row-height);
     border-bottom: 1px solid #eee;
     box-sizing: border-box;
-}}
+}
 
-.timeline-row.dim {{
+.timeline-row.dim {
     opacity: 0.38;
-}}
+}
 
-.timeline-row.selected-timeline-row {{
+.timeline-row.selected-timeline-row {
     background: #fff3bf;
-}}
+}
 
-.gantt-row-label {{
+.gantt-row-label {
     position: sticky;
     left: 0;
     z-index: 20;
     width: var(--gantt-label-width);
-    height: var(--row-height);
     background: rgba(255, 255, 255, 0.94);
     border-right: 1px solid #d0d4dc;
     box-sizing: border-box;
@@ -563,30 +580,30 @@ button, select {{
     overflow: hidden;
     white-space: nowrap;
     cursor: pointer;
-}}
+}
 
-.timeline-row.dim .gantt-row-label {{
+.timeline-row.dim .gantt-row-label {
     background: rgba(255, 255, 255, 0.80);
-}}
+}
 
-.timeline-row.selected-timeline-row .gantt-row-label {{
+.timeline-row.selected-timeline-row .gantt-row-label {
     background: #fff3bf;
-}}
+}
 
-.gantt-row-label-key {{
+.gantt-row-label-key {
     font-weight: 700;
     color: #0052cc;
     overflow: hidden;
     text-overflow: ellipsis;
-}}
+}
 
-.gantt-row-label-summary {{
+.gantt-row-label-summary {
     color: #222;
     overflow: hidden;
     text-overflow: ellipsis;
-}}
+}
 
-.timeline-bar {{
+.timeline-bar {
     position: absolute;
     top: 4px;
     height: 22px;
@@ -601,32 +618,32 @@ button, select {{
     cursor: pointer;
     box-sizing: border-box;
     z-index: 3;
-}}
+}
 
-.timeline-bar-text {{
+.timeline-bar-text {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
-}}
+}
 
-.timeline-bar-subtext {{
+.timeline-bar-subtext {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     opacity: 0.95;
     font-size: 9px;
-}}
+}
 
-.timeline-bar.rollup {{
+.timeline-bar.rollup {
     top: 4px;
     height: 22px;
     opacity: 0.55;
     border: 1px dashed #172b4d;
     background: #97a0af;
     color: white;
-}}
+}
 
-.timeline-bar.ms-range {{
+.timeline-bar.ms-range {
     top: 8px;
     height: 14px;
     opacity: 0.25;
@@ -634,45 +651,45 @@ button, select {{
     background: #c1c7d0;
     color: transparent;
     z-index: 1;
-}}
+}
 
-.timeline-bar.selected-bar {{
+.timeline-bar.selected-bar {
     outline: 3px solid #ffab00;
-}}
+}
 
-.timeline-bar.epic {{
+.timeline-bar.epic {
     background: #7e57c2;
-}}
+}
 
-.timeline-bar.story {{
+.timeline-bar.story {
     background: #2f80ed;
-}}
+}
 
-.timeline-bar.sub {{
+.timeline-bar.sub {
     background: #43a047;
-}}
+}
 
-.timeline-bar.blocked {{
+.timeline-bar.blocked {
     background: #d35400;
-}}
+}
 
-.today-line {{
+.today-line {
     position: absolute;
     top: 0;
     bottom: 0;
     width: 2px;
     background: red;
     z-index: 4;
-}}
+}
 
-.weekend {{
+.weekend {
     position: absolute;
     top: var(--header-height);
     bottom: 0;
     background: rgba(0,0,0,0.035);
-}}
+}
 
-.milestone {{
+.milestone {
     position: absolute;
     width: 12px;
     height: 12px;
@@ -681,17 +698,17 @@ button, select {{
     cursor: pointer;
     box-sizing: border-box;
     border: 2px solid #333;
-}}
+}
 
-.milestone.done {{
+.milestone.done {
     background: #36b37e;
-}}
+}
 
-.milestone.open {{
+.milestone.open {
     background: #ffab00;
-}}
+}
 
-.milestone-label {{
+.milestone-label {
     position: absolute;
     font-size: 10px;
     color: #111;
@@ -703,17 +720,17 @@ button, select {{
     pointer-events: none;
     transform: translateX(-50%);
     text-align: center;
-}}
+}
 
-.milestone-label.top {{
+.milestone-label.top {
     top: 0px;
-}}
+}
 
-.milestone-label.bottom {{
+.milestone-label.bottom {
     top: 16px;
-}}
+}
 
-.sub-milestone {{
+.sub-milestone {
     position: absolute;
     width: 8px;
     height: 8px;
@@ -722,17 +739,17 @@ button, select {{
     cursor: pointer;
     box-sizing: border-box;
     border: 1px solid #333;
-}}
+}
 
-.sub-milestone.done {{
+.sub-milestone.done {
     background: #36b37e;
-}}
+}
 
-.sub-milestone.open {{
+.sub-milestone.open {
     background: #ffab00;
-}}
+}
 
-.sub-milestone-label {{
+.sub-milestone-label {
     position: absolute;
     font-size: 9px;
     color: #333;
@@ -743,41 +760,41 @@ button, select {{
     z-index: 9;
     transform: translateX(5px);
     pointer-events: none;
-}}
+}
 
-.toolbar-label {{
+.toolbar-label {
     font-size: 10px;
     color: #555;
     margin-left: 1px;
-}}
+}
 
-.ms-only-label {{
+.ms-only-label {
     display: inline-flex;
     align-items: center;
     gap: 2px;
     font-size: 10px;
     color: #555;
     margin-left: 2px;
-}}
+}
 
-.ms-only-label input {{
+.ms-only-label input {
     width: auto;
     margin: 0;
-}}
+}
 
-.csv-date {{
+.csv-date {
     margin-left: auto;
     font-size: 10px;
     color: #888;
     white-space: nowrap;
-}}
+}
 
-#saveStatus {{
+#saveStatus {
     color: #555;
     font-size: 11px;
-}}
+}
 
-#columnsMenu {{
+#columnsMenu {
     display: none;
     position: fixed;
     top: 56px;
@@ -789,23 +806,23 @@ button, select {{
     border-radius: 6px;
     padding: 8px 10px;
     font-size: 12px;
-}}
+}
 
-#columnsMenu label {{
+#columnsMenu label {
     display: block;
     margin: 4px 0;
     white-space: nowrap;
-}}
+}
 
-#descModalBackdrop {{
+#descModalBackdrop {
     display: none;
     position: fixed;
     inset: 0;
     background: rgba(0,0,0,0.35);
     z-index: 1000;
-}}
+}
 
-#descModal {{
+#descModal {
     position: absolute;
     left: 50%;
     top: 50%;
@@ -816,33 +833,33 @@ button, select {{
     border-radius: 8px;
     box-shadow: 0 8px 32px rgba(0,0,0,0.25);
     overflow: hidden;
-}}
+}
 
-#descHeader {{
+#descHeader {
     padding: 10px 14px;
     border-bottom: 1px solid #ddd;
     font-weight: bold;
     display: flex;
     justify-content: space-between;
     gap: 12px;
-}}
+}
 
-#descBody {{
+#descBody {
     padding: 14px;
     white-space: pre-wrap;
     overflow: auto;
     max-height: calc(75vh - 54px);
     font-family: Consolas, Menlo, monospace;
     font-size: 12px;
-}}
+}
 
-#descClose {{
+#descClose {
     cursor: pointer;
     border: none;
     background: #eee;
     border-radius: 4px;
     padding: 3px 8px;
-}}
+}
 </style>
 </head>
 
@@ -862,7 +879,7 @@ button, select {{
 
     <label class="ms-only-label">
         <input type="checkbox" id="msSubCheckbox" onchange="applyMsSubMode()">
-        MS&Sub
+        subMS
     </label>
 
     <button onclick="clearFilter()">Clear</button>
@@ -895,7 +912,7 @@ button, select {{
 
     <button onclick="saveSettings()">Save</button>
     <span id="saveStatus"></span>
-    <span class="csv-date">Jira data synced: {csv_mtime}</span>
+    <span class="csv-date">Jira data synced: __CSV_MTIME__</span>
 </div>
 
 <div id="columnsMenu">
@@ -926,8 +943,8 @@ button, select {{
 </div>
 
 <script>
-const allRowsBase = {json.dumps(row_data, ensure_ascii=False)};
-const defaultSettings = {json.dumps(DEFAULT_SETTINGS, ensure_ascii=False)};
+const allRowsBase = __ROW_DATA__;
+const defaultSettings = __DEFAULT_SETTINGS__;
 
 let allRows = allRowsBase;
 let byId = Object.fromEntries(allRows.map(r => [r.id, r]));
@@ -947,7 +964,7 @@ let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
 let currentTodayX = null;
 
-let visibleColumns = defaultSettings.visibleColumns || {{
+let visibleColumns = defaultSettings.visibleColumns || {
     taskSize: true,
     nextMilestone: true,
     day2nms: true,
@@ -957,40 +974,70 @@ let visibleColumns = defaultSettings.visibleColumns || {{
     end: true,
     labels: false,
     priority: false
-}};
+};
 
 let syncLock = false;
 let gridScrollEl = null;
 
 const ROW_HEIGHT_NORMAL = 30;
-const ROW_HEIGHT_SUB = 46;
+const ROW_HEIGHT_SUB_BASE = 42;
+const SUB_LANE_HEIGHT = 12;
 const HEADER_HEIGHT = 46;
 const GANTT_LABEL_WIDTH_GANTT_ONLY = 230;
 
-function currentRowHeight() {{
-    return msSub ? ROW_HEIGHT_SUB : ROW_HEIGHT_NORMAL;
-}}
+function subMsMonthKey(dateStr) {
+    return String(dateStr || "").slice(0, 7);
+}
 
-function applyMsSubMode() {{
+function maxSubMsPerMonth(row) {
+    const counts = {};
+
+    (row.subMilestones || []).forEach(sub => {
+        const key = subMsMonthKey(sub.date);
+        if (!key) return;
+        counts[key] = (counts[key] || 0) + 1;
+    });
+
+    const vals = Object.values(counts);
+    return vals.length ? Math.max(...vals) : 0;
+}
+
+function rowHeightFor(row) {
+    if (!msSub) return ROW_HEIGHT_NORMAL;
+    const n = maxSubMsPerMonth(row);
+    if (n === 0) return ROW_HEIGHT_NORMAL;
+    return ROW_HEIGHT_SUB_BASE + n * SUB_LANE_HEIGHT;
+}
+
+function subMsLaneMap(row) {
+    const monthCounters = {};
+    const map = new Map();
+
+    (row.subMilestones || []).forEach((sub, subIndex) => {
+        const month = subMsMonthKey(sub.date);
+        const lane = monthCounters[month] || 0;
+        monthCounters[month] = lane + 1;
+        map.set(String(subIndex), lane);
+    });
+
+    return map;
+}
+
+function applyMsSubMode() {
     msSub = document.querySelector("#msSubCheckbox").checked;
-
-    document.documentElement.style.setProperty("--row-height", currentRowHeight() + "px");
-
-    gridApi.setGridOption("rowHeight", currentRowHeight());
     gridApi.resetRowHeights();
-
     drawTimeline(getDisplayedGridRows());
-}}
+}
 
-function ganttLabelWidth() {{
+function ganttLabelWidth() {
     return viewMode === "gantt" ? GANTT_LABEL_WIDTH_GANTT_ONLY : 0;
-}}
+}
 
-if (defaultSettings.expanded === "all") {{
+if (defaultSettings.expanded === "all") {
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
-}} else if (Array.isArray(defaultSettings.expandedIds)) {{
+} else if (Array.isArray(defaultSettings.expandedIds)) {
     expanded = new Set(defaultSettings.expandedIds);
-}}
+}
 
 document.querySelector("#filterText").value = filterText;
 document.querySelector("#includeFilterText").value = includeFilterText;
@@ -1003,24 +1050,23 @@ document.querySelector("#msSubCheckbox").checked = msSub;
 document.querySelector("#scaleSelect").value = scaleMode;
 document.querySelector("#viewModeSelect").value = viewMode;
 document.querySelector("#issueSortSelect").value = issueSortMode;
-document.documentElement.style.setProperty("--row-height", currentRowHeight() + "px");
 
-function dayWidth() {{
+function dayWidth() {
     if (scaleMode === "week") return 5;
     if (scaleMode === "month") return 1.6;
     if (scaleMode === "quarter") return 0.65;
     if (scaleMode === "year") return 0.25;
     return 1.6;
-}}
+}
 
-function parseDate(s) {{
+function parseDate(s) {
     if (!s) return null;
     const d = new Date(s + "T00:00:00");
     if (isNaN(d.getTime())) return null;
     return d;
-}}
+}
 
-function calcDay2Nms(row) {{
+function calcDay2Nms(row) {
     if (!row.nextMilestoneDate) return "";
 
     const today = new Date();
@@ -1028,65 +1074,64 @@ function calcDay2Nms(row) {{
     const d = parseDate(row.nextMilestoneDate);
 
     if (!d) return "";
-
     return daysBetween(t, d);
-}}
+}
 
-function dateMinStr(...vals) {{
+function dateMinStr(...vals) {
     const filtered = vals.filter(v => v);
     if (filtered.length === 0) return "";
     return filtered.sort()[0];
-}}
+}
 
-function dateMaxStr(...vals) {{
+function dateMaxStr(...vals) {
     const filtered = vals.filter(v => v);
     if (filtered.length === 0) return "";
     return filtered.sort()[filtered.length - 1];
-}}
+}
 
-function daysBetween(a, b) {{
+function daysBetween(a, b) {
     return Math.round((b - a) / (1000 * 60 * 60 * 24));
-}}
+}
 
-function addDays(d, n) {{
+function addDays(d, n) {
     const x = new Date(d);
     x.setDate(x.getDate() + n);
     return x;
-}}
+}
 
-function startOfWeek(d) {{
+function startOfWeek(d) {
     const x = new Date(d);
     const day = x.getDay();
     const diff = day === 0 ? -6 : 1 - day;
     x.setDate(x.getDate() + diff);
     return new Date(x.getFullYear(), x.getMonth(), x.getDate());
-}}
+}
 
-function fmtMonth(d) {{
-    return d.getFullYear() + "\\n" + String(d.getMonth() + 1).padStart(2, "0");
-}}
+function fmtMonth(d) {
+    return d.getFullYear() + "\n" + String(d.getMonth() + 1).padStart(2, "0");
+}
 
-function fmtWeek(d) {{
+function fmtWeek(d) {
     return fmtMonth(d) + "/" + String(d.getDate()).padStart(2, "0");
-}}
+}
 
-function fmtQuarter(d) {{
+function fmtQuarter(d) {
     const q = Math.floor(d.getMonth() / 3) + 1;
-    return d.getFullYear() + "\\nQ" + q;
-}}
+    return d.getFullYear() + "\nQ" + q;
+}
 
-function fmtYear(d) {{
+function fmtYear(d) {
     return String(d.getFullYear());
-}}
+}
 
-function splitTerms(text) {{
+function splitTerms(text) {
     return String(text || "")
-        .split(/[,\\n]/)
+        .split(/[,\n]/)
         .map(x => x.trim().toLowerCase())
         .filter(x => x.length > 0);
-}}
+}
 
-function searchableText(row) {{
+function searchableText(row) {
     return [
         row.id,
         row.type,
@@ -1102,154 +1147,141 @@ function searchableText(row) {{
         row.storySummary,
         row.subtaskSummary
     ].join(" ").toLowerCase();
-}}
+}
 
-function containsText(value, text) {{
+function containsText(value, text) {
     if (!text) return true;
     return String(value || "").toLowerCase().includes(text.toLowerCase());
-}}
+}
 
-function rowMatchesAll(row, text) {{
+function rowMatchesAll(row, text) {
     const terms = splitTerms(text);
     if (terms.length === 0) return true;
 
     const s = searchableText(row);
     return terms.every(term => s.includes(term));
-}}
+}
 
-function rowMatchesIncludeExclude(row) {{
+function rowMatchesIncludeExclude(row) {
     const text = searchableText(row);
     const includes = splitTerms(includeFilterText);
     const excludes = splitTerms(excludeFilterText);
 
-    if (includes.length > 0 && !includes.some(term => text.includes(term))) {{
-        return false;
-    }}
-
-    if (excludes.length > 0 && excludes.some(term => text.includes(term))) {{
-        return false;
-    }}
+    if (includes.length > 0 && !includes.some(term => text.includes(term))) return false;
+    if (excludes.length > 0 && excludes.some(term => text.includes(term))) return false;
 
     return true;
-}}
+}
 
-function rowMatchesIssueTypeFilters(row) {{
+function rowMatchesIssueTypeFilters(row) {
     if (epicFilterText && !containsText(row.epicSummary, epicFilterText)) return false;
     if (storyFilterText && !containsText(row.storySummary, storyFilterText)) return false;
     if (subtaskFilterText && !containsText(row.subtaskSummary, subtaskFilterText)) return false;
     return true;
-}}
+}
 
-function rowMatches(row) {{
+function rowMatches(row) {
     if (msOnly && !row.hasMsBlock) return false;
     if (!rowMatchesIncludeExclude(row)) return false;
     return rowMatchesAll(row, filterText) && rowMatchesIssueTypeFilters(row);
-}}
+}
 
-function includeAncestors(ids) {{
+function includeAncestors(ids) {
     const result = new Set();
 
-    for (const id of ids) {{
+    for (const id of ids) {
         let cur = byId[id];
 
-        while (cur) {{
+        while (cur) {
             result.add(cur.id);
             if (!cur.parent || !byId[cur.parent]) break;
             cur = byId[cur.parent];
-        }}
-    }}
+        }
+    }
 
     return result;
-}}
+}
 
-function expandAncestorsOfMatchedRows() {{
+function expandAncestorsOfMatchedRows() {
     const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
     const ancestorIds = includeAncestors(matchedIds);
 
-    for (const id of ancestorIds) {{
+    for (const id of ancestorIds) {
         const r = byId[id];
         if (r && r.hasChildren) expanded.add(id);
-    }}
-}}
+    }
+}
 
-function isVisibleByExpand(row, allowedIds) {{
+function isVisibleByExpand(row, allowedIds) {
     let cur = row;
 
-    while (cur.parent && byId[cur.parent]) {{
+    while (cur.parent && byId[cur.parent]) {
         if (!expanded.has(cur.parent)) return false;
         cur = byId[cur.parent];
-    }}
+    }
 
     if (allowedIds && !allowedIds.has(row.id)) return false;
-
     return true;
-}}
+}
 
-function sortFlatTreeRows(rows, mode) {{
+function sortFlatTreeRows(rows, mode) {
     const map = Object.fromEntries(rows.map(r => [r.id, r]));
-    const childMap = {{}};
+    const childMap = {};
     const rootRows = [];
 
-    rows.forEach(r => {{
+    rows.forEach(r => {
         if (!childMap[r.id]) childMap[r.id] = [];
-    }});
+    });
 
-    rows.forEach(r => {{
-        if (r.parent && map[r.parent]) {{
+    rows.forEach(r => {
+        if (r.parent && map[r.parent]) {
             if (!childMap[r.parent]) childMap[r.parent] = [];
             childMap[r.parent].push(r);
-        }} else {{
+        } else {
             rootRows.push(r);
-        }}
-    }});
+        }
+    });
 
-    function keyValue(r) {{
+    function keyValue(r) {
         if (mode === "summary") return (r.summary || "").toLowerCase();
         if (mode === "status") return (r.status || "").toLowerCase();
         if (mode === "assignee") return (r.assignee || "").toLowerCase();
 
-        if (mode === "priority") {{
-            const order = {{
-                "Highest": "0",
-                "High": "1",
-                "Medium": "2",
-                "Low": "3"
-            }};
+        if (mode === "priority") {
+            const order = {"Highest": "0", "High": "1", "Medium": "2", "Low": "3"};
             return order[r.priority] || "9";
-        }}
+        }
 
-        if (mode === "day2nms") {{
+        if (mode === "day2nms") {
             const n = calcDay2Nms(r);
             if (n === "" || n === null || n === undefined) return 999999;
             return Number(n);
-        }}
+        }
 
         return r.start || r.msStart || r.rollupStart || "9999-99-99";
-    }}
+    }
 
-    function cmp(a, b) {{
+    function cmp(a, b) {
         const av = keyValue(a);
         const bv = keyValue(b);
 
         if (av < bv) return -1;
         if (av > bv) return 1;
-
         return a.id.localeCompare(b.id);
-    }}
+    }
 
-    function walk(r, out) {{
+    function walk(r, out) {
         out.push(r);
         const kids = (childMap[r.id] || []).sort(cmp);
         kids.forEach(k => walk(k, out));
-    }}
+    }
 
     const out = [];
     rootRows.sort(cmp).forEach(r => walk(r, out));
-
     return out;
-}}
+}
 
-function hasAnyFilter() {{
+function hasAnyFilter() {
     return Boolean(
         filterText ||
         includeFilterText ||
@@ -1259,129 +1291,128 @@ function hasAnyFilter() {{
         subtaskFilterText ||
         msOnly
     );
-}}
+}
 
-function buildVisibleRows() {{
+function buildVisibleRows() {
     let allowedIds = null;
     let matchedSet = null;
     const anyFilter = hasAnyFilter();
 
-    if (anyFilter) {{
+    if (anyFilter) {
         const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
         matchedSet = new Set(matchedIds);
         allowedIds = includeAncestors(matchedIds);
-    }}
+    }
 
     let rows = allRows
         .filter(r => isVisibleByExpand(r, allowedIds))
-        .map(r => ({{
+        .map(r => ({
             ...r,
             filterMatched: !anyFilter || matchedSet.has(r.id),
             day2nms: calcDay2Nms(r)
-        }}));
+        }));
 
     return sortFlatTreeRows(rows, issueSortMode);
-}}
+}
 
-function typeBadgeClass(type) {{
+function typeBadgeClass(type) {
     if (type === "Epic") return "badge badge-epic";
     if (type === "Story") return "badge badge-story";
     if (type === "Sub-task" || type === "Subtask") return "badge badge-sub";
     return "badge";
-}}
+}
 
-function openDescriptionModal(id) {{
+function openDescriptionModal(id) {
     const r = byId[id];
     if (!r) return;
 
     document.querySelector("#descTitle").textContent = r.id + " - " + r.summary;
     document.querySelector("#descBody").textContent = r.description || "(No description)";
     document.querySelector("#descModalBackdrop").style.display = "block";
-}}
+}
 
-function closeDescriptionModal() {{
+function closeDescriptionModal() {
     document.querySelector("#descModalBackdrop").style.display = "none";
-}}
+}
 
-function issueRenderer(params) {{
+function issueRenderer(params) {
     const r = params.data;
     const indent = r.level * 20;
 
     const toggle = r.hasChildren
-        ? `<span class="toggle" onclick="toggleRow('${{r.id}}')">${{expanded.has(r.id) ? "▼" : "▶"}}</span>`
+        ? `<span class="toggle" onclick="toggleRow('${r.id}')">${expanded.has(r.id) ? "▼" : "▶"}</span>`
         : `<span class="toggle-empty"></span>`;
 
     return `
-        <div class="issue-cell" style="padding-left:${{indent}}px">
-            ${{toggle}}
-            <span class="${{typeBadgeClass(r.type)}}">${{r.type}}</span>
-            <a href="${{r.url}}" target="_blank" class="issue-key"
-               onclick="event.stopPropagation();" title="Open ${{r.id}} in Jira">${{r.id}}</a>
-            <span class="summary-link" onclick="event.stopPropagation(); openDescriptionModal('${{r.id}}')">${{r.summary}}</span>
+        <div class="issue-cell" style="padding-left:${indent}px">
+            ${toggle}
+            <span class="${typeBadgeClass(r.type)}">${r.type}</span>
+            <a href="${r.url}" target="_blank" class="issue-key"
+               onclick="event.stopPropagation();" title="Open ${r.id} in Jira">${r.id}</a>
+            <span class="summary-link" onclick="event.stopPropagation(); openDescriptionModal('${r.id}')">${r.summary}</span>
         </div>
     `;
-}}
+}
 
-function day2nmsRenderer(params) {{
+function day2nmsRenderer(params) {
     const n = calcDay2Nms(params.data);
     if (n === "" || n === null || n === undefined) return "";
 
     let cls = "";
-
     if (n < 0) cls = "day2nms-overdue";
     else if (n <= 10) cls = "day2nms-soon";
 
-    return `<span class="${{cls}}">${{n}}</span>`;
-}}
+    return `<span class="${cls}">${n}</span>`;
+}
 
-function nextMilestoneRenderer(params) {{
+function nextMilestoneRenderer(params) {
     const r = params.data;
     if (!r || !r.nextMilestone) return "";
-    return `${{r.nextMilestone}} ${{r.nextMilestoneDate ? "(" + r.nextMilestoneDate + ")" : ""}}`;
-}}
+    return `${r.nextMilestone} ${r.nextMilestoneDate ? "(" + r.nextMilestoneDate + ")" : ""}`;
+}
 
-function getDisplayedGridRows() {{
+function getDisplayedGridRows() {
     const rows = [];
-
     if (!gridApi) return buildVisibleRows();
 
-    for (let i = 0; i < gridApi.getDisplayedRowCount(); i++) {{
+    for (let i = 0; i < gridApi.getDisplayedRowCount(); i++) {
         const node = gridApi.getDisplayedRowAtIndex(i);
-        if (node && node.data) rows.push({{
+        if (node && node.data) rows.push({
             ...node.data,
             day2nms: calcDay2Nms(node.data)
-        }});
-    }}
+        });
+    }
 
     return rows;
-}}
+}
 
-function selectIssue(id, scrollIntoView=false) {{
+function selectIssue(id, scrollIntoView=false) {
     selectedId = id;
 
-    gridApi.forEachNode(node => {{
-        if (node.data && node.data.id === id) {{
+    gridApi.forEachNode(node => {
+        if (node.data && node.data.id === id) {
             node.setSelected(true);
             if (scrollIntoView) gridApi.ensureNodeVisible(node, "middle");
-        }} else {{
+        } else {
             node.setSelected(false);
-        }}
-    }});
+        }
+    });
 
     gridApi.redrawRows();
     drawTimeline(getDisplayedGridRows());
-}}
+}
 
-const gridOptions = {{
+const gridOptions = {
     rowData: buildVisibleRows(),
     headerHeight: HEADER_HEIGHT,
-    rowHeight: currentRowHeight(),
+    rowHeight: ROW_HEIGHT_NORMAL,
+    getRowHeight: params => rowHeightFor(params.data),
     rowSelection: "single",
     suppressRowClickSelection: false,
     getRowId: params => params.data.id,
 
     columnDefs: [
-        {{
+        {
             field: "summary",
             headerName: "Issue",
             minWidth: 330,
@@ -1389,25 +1420,25 @@ const gridOptions = {{
             cellRenderer: issueRenderer,
             sortable: true,
             filter: true
-        }},
-        {{ field: "taskSize", headerName: "Size", width: 58, sortable: true, filter: true }},
-        {{ field: "nextMilestone", headerName: "Next MS", width: 130, sortable: true, filter: true, cellRenderer: nextMilestoneRenderer }},
-        {{ field: "day2nms", headerName: "Day2NMS", width: 82, sortable: true, filter: true, cellRenderer: day2nmsRenderer }},
-        {{ field: "status", headerName: "Status", width: 82, sortable: true, filter: true }},
-        {{ field: "assignee", headerName: "Assignee", width: 84, sortable: true, filter: true }},
-        {{ field: "start", headerName: "Start", width: 78, sortable: true, filter: true }},
-        {{ field: "end", headerName: "Due", width: 78, sortable: true, filter: true }},
-        {{ field: "labels", headerName: "Labels", width: 125, sortable: true, filter: true }},
-        {{ field: "priority", headerName: "Prio", width: 65, sortable: true, filter: true }}
+        },
+        { field: "taskSize", headerName: "Size", width: 58, sortable: true, filter: true },
+        { field: "nextMilestone", headerName: "Next MS", width: 130, sortable: true, filter: true, cellRenderer: nextMilestoneRenderer },
+        { field: "day2nms", headerName: "Day2NMS", width: 82, sortable: true, filter: true, cellRenderer: day2nmsRenderer },
+        { field: "status", headerName: "Status", width: 82, sortable: true, filter: true },
+        { field: "assignee", headerName: "Assignee", width: 84, sortable: true, filter: true },
+        { field: "start", headerName: "Start", width: 78, sortable: true, filter: true },
+        { field: "end", headerName: "Due", width: 78, sortable: true, filter: true },
+        { field: "labels", headerName: "Labels", width: 125, sortable: true, filter: true },
+        { field: "priority", headerName: "Prio", width: 65, sortable: true, filter: true }
     ],
 
-    defaultColDef: {{
+    defaultColDef: {
         sortable: true,
         filter: true,
         resizable: true
-    }},
+    },
 
-    getRowClass: params => {{
+    getRowClass: params => {
         const classes = [];
         const anyFilter = hasAnyFilter();
 
@@ -1415,45 +1446,45 @@ const gridOptions = {{
         if (params.data && params.data.id === selectedId) classes.push("selected-grid-row");
 
         return classes;
-    }},
+    },
 
-    onRowClicked: event => {{
+    onRowClicked: event => {
         if (event.data) selectIssue(event.data.id, false);
-    }},
+    },
 
-    onFilterChanged: () => {{
+    onFilterChanged: () => {
         drawTimeline(getDisplayedGridRows());
         syncVerticalScrollSetup();
-    }},
+    },
 
-    onSortChanged: () => {{
+    onSortChanged: () => {
         drawTimeline(getDisplayedGridRows());
         syncVerticalScrollSetup();
-    }},
+    },
 
-    onModelUpdated: () => {{
+    onModelUpdated: () => {
         drawTimeline(getDisplayedGridRows());
         syncVerticalScrollSetup();
-    }},
+    },
 
     animateRows: false
-}};
+};
 
 const gridDiv = document.querySelector("#grid");
 const gridApi = agGrid.createGrid(gridDiv, gridOptions);
 
-if (defaultSettings.columnFilterModel) {{
+if (defaultSettings.columnFilterModel) {
     gridApi.setFilterModel(defaultSettings.columnFilterModel);
-}}
+}
 
-if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {{
-    gridApi.applyColumnState({{
+if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {
+    gridApi.applyColumnState({
         state: defaultSettings.sortModel,
-        defaultState: {{ sort: null }}
-    }});
-}}
+        defaultState: { sort: null }
+    });
+}
 
-function initColumnMenu() {{
+function initColumnMenu() {
     [
         "taskSize",
         "nextMilestone",
@@ -1464,13 +1495,13 @@ function initColumnMenu() {{
         "end",
         "labels",
         "priority"
-    ].forEach(col => {{
+    ].forEach(col => {
         const el = document.querySelector("#col_" + col);
         if (el) el.checked = visibleColumns[col] !== false;
-    }});
-}}
+    });
+}
 
-function applyColumnVisibility() {{
+function applyColumnVisibility() {
     [
         "taskSize",
         "nextMilestone",
@@ -1481,31 +1512,32 @@ function applyColumnVisibility() {{
         "end",
         "labels",
         "priority"
-    ].forEach(col => {{
+    ].forEach(col => {
         const el = document.querySelector("#col_" + col);
         if (!el) return;
 
         visibleColumns[col] = el.checked;
         gridApi.setColumnsVisible([col], el.checked);
-    }});
+    });
 
-    setTimeout(() => {{
+    setTimeout(() => {
         gridApi.sizeColumnsToFit();
+        gridApi.resetRowHeights();
         drawTimeline(getDisplayedGridRows());
-    }}, 0);
-}}
+    }, 0);
+}
 
-function toggleColumnsMenu() {{
+function toggleColumnsMenu() {
     const menu = document.querySelector("#columnsMenu");
     menu.style.display = menu.style.display === "block" ? "none" : "block";
-}}
+}
 
-function findGridScrollElement() {{
+function findGridScrollElement() {
     return document.querySelector("#grid .ag-body-viewport");
-}}
+}
 
-function syncVerticalScrollSetup() {{
-    setTimeout(() => {{
+function syncVerticalScrollSetup() {
+    setTimeout(() => {
         const ganttArea = document.querySelector("#gantt_area");
         const el = findGridScrollElement();
 
@@ -1513,23 +1545,23 @@ function syncVerticalScrollSetup() {{
 
         gridScrollEl = el;
 
-        gridScrollEl.addEventListener("scroll", () => {{
+        gridScrollEl.addEventListener("scroll", () => {
             if (syncLock) return;
             syncLock = true;
             ganttArea.scrollTop = gridScrollEl.scrollTop;
             syncLock = false;
-        }});
+        });
 
-        ganttArea.addEventListener("scroll", () => {{
+        ganttArea.addEventListener("scroll", () => {
             if (syncLock) return;
             syncLock = true;
             if (gridScrollEl) gridScrollEl.scrollTop = ganttArea.scrollTop;
             syncLock = false;
-        }});
-    }}, 0);
-}}
+        });
+    }, 0);
+}
 
-function barClass(row, rollup=false) {{
+function barClass(row, rollup=false) {
     let cls = "timeline-bar";
 
     if (rollup) cls += " rollup";
@@ -1542,34 +1574,34 @@ function barClass(row, rollup=false) {{
     if (row.id === selectedId) cls += " selected-bar";
 
     return cls;
-}}
+}
 
-function labelStepStart(minDate) {{
+function labelStepStart(minDate) {
     if (scaleMode === "week") return startOfWeek(minDate);
     if (scaleMode === "month") return new Date(minDate.getFullYear(), minDate.getMonth(), 1);
     if (scaleMode === "quarter") return new Date(minDate.getFullYear(), Math.floor(minDate.getMonth() / 3) * 3, 1);
     return new Date(minDate.getFullYear(), 0, 1);
-}}
+}
 
-function nextLabelDate(d) {{
+function nextLabelDate(d) {
     if (scaleMode === "week") return addDays(d, 7);
     if (scaleMode === "month") return new Date(d.getFullYear(), d.getMonth() + 1, 1);
     if (scaleMode === "quarter") return new Date(d.getFullYear(), d.getMonth() + 3, 1);
     return new Date(d.getFullYear() + 1, 0, 1);
-}}
+}
 
-function formatLabel(d) {{
+function formatLabel(d) {
     if (scaleMode === "week") return fmtWeek(d);
     if (scaleMode === "month") return fmtMonth(d);
     if (scaleMode === "quarter") return fmtQuarter(d);
     return fmtYear(d);
-}}
+}
 
-function openJira(url) {{
+function openJira(url) {
     window.open(url, "_blank");
-}}
+}
 
-function scrollGanttToToday() {{
+function scrollGanttToToday() {
     if (currentTodayX === null) return;
 
     const ganttArea = document.querySelector("#gantt_area");
@@ -1577,9 +1609,9 @@ function scrollGanttToToday() {{
 
     const target = Math.max(currentTodayX - ganttArea.clientWidth * 0.35, 0);
     ganttArea.scrollLeft = target;
-}}
+}
 
-function drawRangeBar(rowDiv, r, minDate, rangeStart, rangeEnd, DW, className, title) {{
+function drawRangeBar(rowDiv, r, minDate, rangeStart, rangeEnd, DW, className, title) {
     const s = parseDate(rangeStart);
     const e = parseDate(rangeEnd);
     if (!s || !e || e < s) return;
@@ -1593,54 +1625,45 @@ function drawRangeBar(rowDiv, r, minDate, rangeStart, rangeEnd, DW, className, t
     bar.style.width = barWidth + "px";
     bar.title = title || "";
 
-    bar.addEventListener("click", ev => {{
+    bar.addEventListener("click", ev => {
         ev.stopPropagation();
         selectIssue(r.id, true);
         openDescriptionModal(r.id);
-    }});
+    });
 
-    bar.addEventListener("dblclick", ev => {{
+    bar.addEventListener("dblclick", ev => {
         ev.stopPropagation();
         openJira(r.url);
-    }});
+    });
 
     rowDiv.appendChild(bar);
-}}
+}
 
-function drawTimeline(rows) {{
+function drawTimeline(rows) {
     const gantt = document.querySelector("#gantt");
     gantt.innerHTML = "";
 
     const DW = dayWidth();
     const labelWidth = ganttLabelWidth();
-    const rowHeight = currentRowHeight();
 
     const datedFromTasks = rows
-        .map(r => {{
+        .map(r => {
             const rangeStart = dateMinStr(r.start, r.msStart, r.rollupStart);
             const rangeEnd = dateMaxStr(r.end, r.msEnd, r.rollupEnd);
-            return {{
-                ...r,
-                s: parseDate(rangeStart),
-                e: parseDate(rangeEnd)
-            }};
-        }})
+            return {...r, s: parseDate(rangeStart), e: parseDate(rangeEnd)};
+        })
         .filter(r => r.s && r.e && r.e >= r.s);
 
-    const datedFromMs = rows.flatMap(r =>
-        (r.milestones || [])
-            .flatMap(ms => [
-                {{ ...ms, d: parseDate(ms.date) }},
-                ...(ms.sub || []).map(sub => {{ return {{ ...sub, d: parseDate(sub.date) }}; }})
-            ])
-            .filter(ms => ms.d)
-    );
+    const datedFromMs = rows.flatMap(r => [
+        ...(r.milestones || []).map(ms => ({...ms, d: parseDate(ms.date)})),
+        ...(r.subMilestones || []).map(sub => ({...sub, d: parseDate(sub.date)}))
+    ]).filter(ms => ms.d);
 
-    if (datedFromTasks.length === 0 && datedFromMs.length === 0) {{
+    if (datedFromTasks.length === 0 && datedFromMs.length === 0) {
         currentTodayX = null;
         gantt.innerHTML = "<div style='padding:12px'>No date data</div>";
         return;
-    }}
+    }
 
     let allDates = [
         ...datedFromTasks.flatMap(r => [r.s, r.e]),
@@ -1653,15 +1676,18 @@ function drawTimeline(rows) {{
     minDate = labelStepStart(minDate);
     maxDate = addDays(new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1), 15);
 
-    if (scaleMode === "year") {{
+    if (scaleMode === "year") {
         minDate = new Date(minDate.getFullYear(), 0, 1);
         maxDate = new Date(maxDate.getFullYear() + 1, 0, 1);
-    }}
+    }
 
     const totalDays = daysBetween(minDate, maxDate) + 1;
     const timelineWidth = totalDays * DW;
     const width = Math.max(labelWidth + timelineWidth, labelWidth + 520);
-    const height = HEADER_HEIGHT + rows.length * rowHeight;
+
+    const rowHeights = rows.map(r => rowHeightFor(r));
+    const totalRowsHeight = rowHeights.reduce((a, b) => a + b, 0);
+    const height = HEADER_HEIGHT + totalRowsHeight;
 
     gantt.style.width = width + "px";
     gantt.style.height = height + "px";
@@ -1671,16 +1697,16 @@ function drawTimeline(rows) {{
     header.style.width = width + "px";
     gantt.appendChild(header);
 
-    if (viewMode === "gantt") {{
+    if (viewMode === "gantt") {
         const fixedHeader = document.createElement("div");
         fixedHeader.className = "gantt-fixed-header";
         fixedHeader.textContent = "Issue / Assignee / Summary";
         header.appendChild(fixedHeader);
-    }}
+    }
 
     let curLabel = labelStepStart(minDate);
 
-    while (curLabel <= maxDate) {{
+    while (curLabel <= maxDate) {
         const x = labelWidth + daysBetween(minDate, curLabel) * DW;
 
         const label = document.createElement("div");
@@ -1691,21 +1717,21 @@ function drawTimeline(rows) {{
 
         header.appendChild(label);
         curLabel = nextLabelDate(curLabel);
-    }}
+    }
 
-    if (scaleMode === "week") {{
-        for (let i = 0; i < totalDays; i++) {{
+    if (scaleMode === "week") {
+        for (let i = 0; i < totalDays; i++) {
             const d = addDays(minDate, i);
 
-            if (d.getDay() === 0 || d.getDay() === 6) {{
+            if (d.getDay() === 0 || d.getDay() === 6) {
                 const w = document.createElement("div");
                 w.className = "weekend";
                 w.style.left = (labelWidth + i * DW) + "px";
                 w.style.width = DW + "px";
                 gantt.appendChild(w);
-            }}
-        }}
-    }}
+            }
+        }
+    }
 
     const today = new Date();
     const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -1713,16 +1739,20 @@ function drawTimeline(rows) {{
 
     currentTodayX = null;
 
-    if (todayX >= labelWidth && todayX <= width) {{
+    if (todayX >= labelWidth && todayX <= width) {
         currentTodayX = todayX;
 
         const line = document.createElement("div");
         line.className = "today-line";
         line.style.left = todayX + "px";
         gantt.appendChild(line);
-    }}
+    }
 
-    rows.forEach((r, idx) => {{
+    let y = HEADER_HEIGHT;
+
+    rows.forEach((r, idx) => {
+        const rowHeight = rowHeights[idx];
+
         const rowDiv = document.createElement("div");
         const anyFilter = hasAnyFilter();
 
@@ -1732,28 +1762,30 @@ function drawTimeline(rows) {{
             + ((r.id === selectedId) ? " selected-timeline-row" : "");
 
         rowDiv.style.left = "0px";
-        rowDiv.style.top = (HEADER_HEIGHT + idx * rowHeight) + "px";
+        rowDiv.style.top = y + "px";
         rowDiv.style.width = width + "px";
+        rowDiv.style.height = rowHeight + "px";
 
         rowDiv.addEventListener("click", () => selectIssue(r.id, true));
         gantt.appendChild(rowDiv);
 
         const assignee = r.assignee && r.assignee !== "Unassigned" ? r.assignee : "";
 
-        if (viewMode === "gantt") {{
+        if (viewMode === "gantt") {
             const rowLabel = document.createElement("div");
             rowLabel.className = "gantt-row-label";
+            rowLabel.style.height = rowHeight + "px";
             rowLabel.innerHTML = `
-                <div class="gantt-row-label-key">${{r.id}}${{assignee ? " / " + assignee : ""}}</div>
-                <div class="gantt-row-label-summary">${{r.summary}}</div>
+                <div class="gantt-row-label-key">${r.id}${assignee ? " / " + assignee : ""}</div>
+                <div class="gantt-row-label-summary">${r.summary}</div>
             `;
-            rowLabel.addEventListener("click", ev => {{
+            rowLabel.addEventListener("click", ev => {
                 ev.stopPropagation();
                 selectIssue(r.id, true);
                 openDescriptionModal(r.id);
-            }});
+            });
             rowDiv.appendChild(rowLabel);
-        }}
+        }
 
         const hasTaskDates = Boolean(r.start && r.end);
         const taskStart = r.start;
@@ -1771,7 +1803,7 @@ function drawTimeline(rows) {{
             msRangeEnd &&
             (msRangeStart < taskStart || msRangeEnd > taskEnd);
 
-        if (shouldDrawMsRangeBehind) {{
+        if (shouldDrawMsRangeBehind) {
             drawRangeBar(
                 rowDiv,
                 r,
@@ -1780,9 +1812,9 @@ function drawTimeline(rows) {{
                 combinedEnd,
                 DW,
                 "timeline-bar ms-range",
-                `${{r.id}} MS range\\n${{combinedStart}} - ${{combinedEnd}}\\nTask: ${{taskStart}} - ${{taskEnd}}`
+                `${r.id} MS range\n${combinedStart} - ${combinedEnd}\nTask: ${taskStart} - ${taskEnd}`
             );
-        }}
+        }
 
         const displayStart = hasTaskDates ? taskStart : combinedStart;
         const displayEnd = hasTaskDates ? taskEnd : combinedEnd;
@@ -1791,7 +1823,7 @@ function drawTimeline(rows) {{
         const s = parseDate(displayStart);
         const e = parseDate(displayEnd);
 
-        if (s && e && e >= s) {{
+        if (s && e && e >= s) {
             const x = labelWidth + daysBetween(minDate, s) * DW;
             const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
 
@@ -1799,28 +1831,28 @@ function drawTimeline(rows) {{
             bar.className = barClass(r, isRollup);
             bar.style.left = x + "px";
             bar.style.width = barWidth + "px";
-            bar.title = `${{r.id}} ${{r.summary}}\\n${{displayStart}} - ${{displayEnd}}${{isRollup ? " (rollup / MS range)" : ""}}\\n${{r.status}} / ${{r.assignee}}`;
+            bar.title = `${r.id} ${r.summary}\n${displayStart} - ${displayEnd}${isRollup ? " (rollup / MS range)" : ""}\n${r.status} / ${r.assignee}`;
 
             bar.innerHTML = `
-                <span class="timeline-bar-text">${{r.summary}}</span>
-                <span class="timeline-bar-subtext">${{r.id}}${{assignee ? " / " + assignee : ""}}${{isRollup ? " / rollup" : ""}}</span>
+                <span class="timeline-bar-text">${r.summary}</span>
+                <span class="timeline-bar-subtext">${r.id}${assignee ? " / " + assignee : ""}${isRollup ? " / rollup" : ""}</span>
             `;
 
-            bar.addEventListener("click", ev => {{
+            bar.addEventListener("click", ev => {
                 ev.stopPropagation();
                 selectIssue(r.id, true);
                 openDescriptionModal(r.id);
-            }});
+            });
 
-            bar.addEventListener("dblclick", ev => {{
+            bar.addEventListener("dblclick", ev => {
                 ev.stopPropagation();
                 openJira(r.url);
-            }});
+            });
 
             rowDiv.appendChild(bar);
-        }}
+        }
 
-        (r.milestones || []).forEach((ms, msIndex) => {{
+        (r.milestones || []).forEach((ms, msIndex) => {
             const md = parseDate(ms.date);
             if (!md) return;
 
@@ -1831,90 +1863,98 @@ function drawTimeline(rows) {{
             marker.className = "milestone " + (ms.status === "done" ? "done" : "open");
             marker.style.left = (mx - 6) + "px";
             marker.style.top = "9px";
-            marker.title = `${{r.id}} ${{ms.name}}\\n${{ms.date}}\\n${{ms.status}}`;
+            marker.title = `${r.id} ${ms.name}\n${ms.date}\n${ms.status}`;
 
             const label = document.createElement("div");
             label.className = "milestone-label " + labelClass;
             label.style.left = mx + "px";
             label.textContent = ms.name;
 
-            marker.addEventListener("click", ev => {{
+            marker.addEventListener("click", ev => {
                 ev.stopPropagation();
                 selectIssue(r.id, true);
                 openDescriptionModal(r.id);
-            }});
+            });
 
-            marker.addEventListener("dblclick", ev => {{
+            marker.addEventListener("dblclick", ev => {
                 ev.stopPropagation();
                 openJira(r.url);
-            }});
+            });
 
             rowDiv.appendChild(marker);
             rowDiv.appendChild(label);
+        });
 
-            if (msSub && ms.sub && ms.sub.length > 0) {{
-                ms.sub.forEach((sub, subIndex) => {{
-                    const sd = parseDate(sub.date);
-                    if (!sd) return;
+        if (msSub && r.subMilestones && r.subMilestones.length > 0) {
+            const laneMap = subMsLaneMap(r);
 
-                    const sx = labelWidth + daysBetween(minDate, sd) * DW;
+            r.subMilestones.forEach((sub, subIndex) => {
+                const sd = parseDate(sub.date);
+                if (!sd) return;
 
-                    const subMarker = document.createElement("div");
-                    subMarker.className = "sub-milestone " + (sub.status === "done" ? "done" : "open");
-                    subMarker.style.left = (sx - 4) + "px";
-                    subMarker.style.top = "31px";
-                    subMarker.title = `${{r.id}} ${{sub.name}}\\n${{sub.date}}\\n${{sub.status}}`;
+                const lane = laneMap.get(String(subIndex)) || 0;
+                const sy = 31 + lane * SUB_LANE_HEIGHT;
+                const sx = labelWidth + daysBetween(minDate, sd) * DW;
 
-                    const subLabel = document.createElement("div");
-                    subLabel.className = "sub-milestone-label";
-                    subLabel.style.left = sx + "px";
-                    subLabel.style.top = "29px";
-                    subLabel.textContent = sub.name;
+                const subMarker = document.createElement("div");
+                subMarker.className = "sub-milestone " + (sub.status === "done" ? "done" : "open");
+                subMarker.style.left = (sx - 4) + "px";
+                subMarker.style.top = sy + "px";
+                subMarker.title = `${r.id} ${sub.name}\n${sub.date}\n${sub.status}`;
 
-                    subMarker.addEventListener("click", ev => {{
-                        ev.stopPropagation();
-                        selectIssue(r.id, true);
-                        openDescriptionModal(r.id);
-                    }});
+                const subLabel = document.createElement("div");
+                subLabel.className = "sub-milestone-label";
+                subLabel.style.left = sx + "px";
+                subLabel.style.top = (sy - 2) + "px";
+                subLabel.textContent = sub.name;
 
-                    subMarker.addEventListener("dblclick", ev => {{
-                        ev.stopPropagation();
-                        openJira(r.url);
-                    }});
+                subMarker.addEventListener("click", ev => {
+                    ev.stopPropagation();
+                    selectIssue(r.id, true);
+                    openDescriptionModal(r.id);
+                });
 
-                    rowDiv.appendChild(subMarker);
-                    rowDiv.appendChild(subLabel);
-                }});
-            }}
-        }});
-    }});
+                subMarker.addEventListener("dblclick", ev => {
+                    ev.stopPropagation();
+                    openJira(r.url);
+                });
+
+                rowDiv.appendChild(subMarker);
+                rowDiv.appendChild(subLabel);
+            });
+        }
+
+        y += rowHeight;
+    });
 
     syncVerticalScrollSetup();
-}}
+}
 
-function refresh() {{
+function refresh() {
     const rows = buildVisibleRows();
     gridApi.setGridOption("rowData", rows);
 
-    setTimeout(() => {{
-        if (selectedId) {{
-            gridApi.forEachNode(node => {{
+    setTimeout(() => {
+        gridApi.resetRowHeights();
+
+        if (selectedId) {
+            gridApi.forEachNode(node => {
                 if (node.data && node.data.id === selectedId) node.setSelected(true);
-            }});
-        }}
+            });
+        }
 
         drawTimeline(getDisplayedGridRows());
-    }}, 0);
-}}
+    }, 0);
+}
 
-function toggleRow(id) {{
+function toggleRow(id) {
     if (expanded.has(id)) expanded.delete(id);
     else expanded.add(id);
 
     refresh();
-}}
+}
 
-function applyFilter() {{
+function applyFilter() {
     filterText = document.querySelector("#filterText").value.trim();
     includeFilterText = document.querySelector("#includeFilterText").value.trim();
     excludeFilterText = document.querySelector("#excludeFilterText").value.trim();
@@ -1925,9 +1965,9 @@ function applyFilter() {{
 
     expandAncestorsOfMatchedRows();
     refresh();
-}}
+}
 
-function clearFilter() {{
+function clearFilter() {
     filterText = "";
     includeFilterText = "";
     excludeFilterText = "";
@@ -1950,59 +1990,60 @@ function clearFilter() {{
     gridApi.onFilterChanged();
 
     refresh();
-}}
+}
 
-function expandAll() {{
+function expandAll() {
     expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
     refresh();
-}}
+}
 
-function collapseAll() {{
+function collapseAll() {
     expanded = new Set();
     refresh();
-}}
+}
 
-function changeScale() {{
+function changeScale() {
     scaleMode = document.querySelector("#scaleSelect").value;
     drawTimeline(getDisplayedGridRows());
     setTimeout(scrollGanttToToday, 0);
-}}
+}
 
-function changeViewMode() {{
+function changeViewMode() {
     viewMode = document.querySelector("#viewModeSelect").value;
 
     const grid = document.querySelector("#grid");
     const ganttArea = document.querySelector("#gantt_area");
 
-    if (viewMode === "table") {{
+    if (viewMode === "table") {
         grid.style.display = "block";
         grid.style.width = "100%";
         ganttArea.style.display = "none";
-    }} else if (viewMode === "gantt") {{
+    } else if (viewMode === "gantt") {
         grid.style.display = "none";
         ganttArea.style.display = "block";
         ganttArea.style.width = "100%";
-    }} else {{
+    } else {
         grid.style.display = "block";
         grid.style.width = "48%";
         ganttArea.style.display = "block";
         ganttArea.style.width = "52%";
-    }}
+    }
 
-    setTimeout(() => {{
+    setTimeout(() => {
         gridApi.sizeColumnsToFit();
+        gridApi.resetRowHeights();
         drawTimeline(getDisplayedGridRows());
         scrollGanttToToday();
-    }}, 0);
-}}
+    }, 0);
+}
 
-function changeIssueSort() {{
+function changeIssueSort() {
     issueSortMode = document.querySelector("#issueSortSelect").value;
     refresh();
-}}
+}
 
-function collectSettings() {{
-    return {{
+function collectSettings() {
+    return {
         topFilter: document.querySelector("#filterText").value.trim(),
         includeFilter: document.querySelector("#includeFilterText").value.trim(),
         excludeFilter: document.querySelector("#excludeFilterText").value.trim(),
@@ -2020,20 +2061,20 @@ function collectSettings() {{
         columnFilterModel: gridApi.getFilterModel(),
         sortModel: gridApi.getColumnState()
             .filter(c => c.sort)
-            .map(c => ({{
+            .map(c => ({
                 colId: c.colId,
                 sort: c.sort,
                 sortIndex: c.sortIndex
-            }}))
-    }};
-}}
+            }))
+    };
+}
 
-function saveSettings() {{
+function saveSettings() {
     const settings = collectSettings();
 
     const blob = new Blob(
         [JSON.stringify(settings, null, 2)],
-        {{ type: "application/json" }}
+        { type: "application/json" }
     );
 
     const url = URL.createObjectURL(blob);
@@ -2049,7 +2090,7 @@ function saveSettings() {{
     status.textContent = "saved";
 
     setTimeout(() => status.textContent = "", 2500);
-}}
+}
 
 [
     "filterText",
@@ -2058,26 +2099,26 @@ function saveSettings() {{
     "epicFilterText",
     "storyFilterText",
     "subtaskFilterText"
-].forEach(id => {{
+].forEach(id => {
     const el = document.querySelector("#" + id);
 
-    el.addEventListener("keydown", ev => {{
+    el.addEventListener("keydown", ev => {
         if (ev.key === "Enter") applyFilter();
-    }});
+    });
 
-    el.addEventListener("change", () => {{
+    el.addEventListener("change", () => {
         applyFilter();
-    }});
-}});
+    });
+});
 
-document.addEventListener("keydown", ev => {{
-    if (ev.key === "Escape") {{
+document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape") {
         closeDescriptionModal();
         document.querySelector("#columnsMenu").style.display = "none";
-    }}
-}});
+    }
+});
 
-setTimeout(() => {{
+setTimeout(() => {
     initColumnMenu();
     applyColumnVisibility();
     changeViewMode();
@@ -2085,11 +2126,18 @@ setTimeout(() => {{
     drawTimeline(getDisplayedGridRows());
     syncVerticalScrollSetup();
     scrollGanttToToday();
-}}, 0);
+}, 0);
 </script>
 </body>
 </html>
 """
+
+html = (
+    html
+    .replace("__ROW_DATA__", json.dumps(row_data, ensure_ascii=False))
+    .replace("__DEFAULT_SETTINGS__", json.dumps(DEFAULT_SETTINGS, ensure_ascii=False))
+    .replace("__CSV_MTIME__", csv_mtime)
+)
 
 Path(OUT_FILE).write_text(html, encoding="utf-8")
 print(f"created: {OUT_FILE}")
