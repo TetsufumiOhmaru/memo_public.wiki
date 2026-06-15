@@ -122,11 +122,19 @@ def load_id_map(path):
     col_to = df_map.columns[1]
 
     mp = {}
+
     for _, r in df_map.iterrows():
         k = str(r[col_from]).strip()
         v = str(r[col_to]).strip()
-        if k:
-            mp[k] = v
+
+        if not k:
+            continue
+
+        if k not in mp:
+            mp[k] = []
+
+        if v and v not in mp[k]:
+            mp[k].append(v)
 
     return mp
 
@@ -155,7 +163,6 @@ def row_matches_column_filter(item, filter_model):
 
         value = str(item.get(field, "")).lower()
 
-        # ag-grid simple text filter
         filter_type = model.get("type", "contains")
         filter_text = str(model.get("filter", "")).lower()
 
@@ -436,17 +443,21 @@ for item in flat_items:
     if parent_key not in visible_parent_keys:
         continue
 
-    ms_issue_key = id_map.get(parent_key, "")
+    ms_issue_keys = id_map.get(parent_key, [""])
 
-    out_rows.append(
-        {
-            "MS_issue_key": ms_issue_key,
-            "ait_need_date": item["finish"],
-            "parent_issue_key": parent_key,
-            "ait_issue_key": item["id"],
-            "parent_summary": by_id.get(parent_key, {}).get("summary", ""),
-        }
-    )
+    if not ms_issue_keys:
+        ms_issue_keys = [""]
+
+    for ms_issue_key in ms_issue_keys:
+        out_rows.append(
+            {
+                "MS_issue_key": ms_issue_key,
+                "ait_need_date": item["finish"],
+                "parent_issue_key": parent_key,
+                "ait_issue_key": item["id"],
+                "parent_summary": by_id.get(parent_key, {}).get("summary", ""),
+            }
+        )
 
 out_df = pd.DataFrame(
     out_rows,
