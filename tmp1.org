@@ -1,5 +1,6 @@
 ```
 import calendar
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +9,7 @@ import pandas as pd
 
 INPUT_CSV = "Jira.csv"
 ID_MAP_CSV = "IDtoID.csv"
+SETTINGS_JSON = "data/view/jira_view_settings.json"
 OUTPUT_CSV = "AIT_need_dates.csv"
 
 AIT_SUMMARY_KEYWORD = "AIT need date"
@@ -32,12 +34,7 @@ def merge_duplicate_columns(df, base_name):
         df[cols]
         .fillna("")
         .astype(str)
-        .apply(
-            lambda r: ",".join(
-                [x for x in r if x and x.lower() != "nan"]
-            ),
-            axis=1,
-        )
+        .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
     )
     return merged
 
@@ -92,6 +89,23 @@ def extract_issue_keys(text):
     return re.findall(r"\b[A-Z][A-Z0-9_]+-\d+\b", str(text or ""))
 
 
+def split_terms(text):
+    return [
+        x.strip().lower()
+        for x in re.split(r"[,\n]", str(text or ""))
+        if x.strip()
+    ]
+
+
+def load_settings(path):
+    p = Path(path)
+    if not p.exists():
+        return {}
+
+    with p.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load_id_map(path):
     p = Path(path)
     if not p.exists():
@@ -117,8 +131,13 @@ def load_id_map(path):
 df = pd.read_csv(INPUT_CSV, encoding="utf-8-sig").fillna("")
 
 col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
+col_issue_type = pick_col(df, ["Issue Type", "Issue type", "Type"], "Issue Type")
 col_summary = pick_col(df, ["Summary"], "Summary")
 col_parent = pick_col(df, ["Parent key", "Parent", "Parent Key"], "Parent key")
+col_status = pick_col(df, ["Status"], "Status")
+col_assignee = pick_col(df, ["Assignee"], "Assignee")
+col_labels = merge_duplicate_columns(df, "Labels")
+col_priority = pick_col(df, ["Priority"], "Priority")
 
 col_finish_wbs = pick_col(
     df,
@@ -151,66 +170,189 @@ for _, r in df.iterrows():
     if not key:
         continue
 
-    # Outward = 自分が親、リンク先が子
-    outward_keys = extract_issue_keys(r[col_wbs_outward])
-    for child_key in outward_keys:
+    for child_key in extract_issue_keys(r[col_wbs_outward]):
         if child_key in all_keys and child_key != key and child_key not in wbs_parent_map:
             wbs_parent_map[child_key] = key
 
-    # Inward = 自分が子、リンク元が親
-    inward_keys = extract_issue_keys(r[col_wbs_inward])
-    for parent_key in inward_keys:
+    for parent_key in extract_issue_keys(r[col_wbs_inward]):
         if parent_key in all_keys and parent_key != key and key not in wbs_parent_map:
             wbs_parent_map[key] = parent_key
 
 
-def get_parent_key(row):
-    key = str(row[col_issue_key]).strip()
+raw_items = {}
 
-    parent = str(row[col_parent]).strip()
-    if parent and parent.lower() != "nan":
-        return parent
+for _, r in df.iterrows():
+    key = str(r[col_issue_key]).strip()
+    if not key:
+        continue
 
-    return wbs_parent_map.get(key, "")
+    parent = str(r[col_parent]).strip()
+    if not parent:
+        parent = wbs_parent_map.get(key, "")
 
+    raw_items[key] = {
+        "id": key,
+        "type": str(r[col_issue_type]).strip(),
+        "summary": str(r[col_summary]).strip(),
+        "parent": parent,
+        "status": str(r[col_status]).strip(),
+        "assignee": str(r[col_assignee]).strip(),
+        "labels": str(r[col_labels]).strip(),
+        "priority": str(r[col_priority]).strip(),
+        "finish": normalize_date(r[col_finish_wbs]) or normalize_date(r[col_due]),
+    }
+
+
+children = {k: [] for k in raw_items}
+roots = []
+
+for key, item in raw_items.items():
+    parent = item["parent"]
+    if parent and parent in raw_items and parent != key:
+        children[parent].append(key)
+    else:
+        roots.append(key)
+
+
+def build_flat_items():
+    rows = []
+
+    def walk(key, level, epic_summary="", story_summary="", subtask_summary=""):
+        item = raw_items[key].copy()
+        t = item["type"]
+
+        if t == "Epic":
+            epic_summary = item["summary"]
+            story_summary = ""
+            subtask_summary = ""
+        elif t == "Story":
+            story_summary = item["summary"]
+            subtask_summary = ""
+        elif t in ["Sub-task", "Subtask"]:
+            subtask_summary = item["summary"]
+
+        item["level"] = level
+        item["epicSummary"] = epic_summary
+        item["storySummary"] = story_summary
+        item["subtaskSummary"] = subtask_summary
+
+        rows.append(item)
+
+        for child in children.get(key, []):
+            walk(child, level + 1, epic_summary, story_summary, subtask_summary)
+
+    for r in roots:
+        walk(r, 0)
+
+    return rows
+
+
+flat_items = build_flat_items()
+by_id = {x["id"]: x for x in flat_items}
+
+settings = load_settings(SETTINGS_JSON)
+
+top_filter = settings.get("topFilter", "")
+include_filter = settings.get("includeFilter", "")
+exclude_filter = settings.get("excludeFilter", "")
+epic_filter = settings.get("epicFilter", "")
+story_filter = settings.get("storyFilter", "")
+subtask_filter = settings.get("subtaskFilter", "")
+
+
+def searchable_text(item):
+    return " ".join(
+        [
+            item.get("id", ""),
+            item.get("type", ""),
+            item.get("summary", ""),
+            item.get("status", ""),
+            item.get("assignee", ""),
+            item.get("labels", ""),
+            item.get("priority", ""),
+            item.get("epicSummary", ""),
+            item.get("storySummary", ""),
+            item.get("subtaskSummary", ""),
+        ]
+    ).lower()
+
+
+def contains_text(value, text):
+    if not text:
+        return True
+    return str(value or "").lower().find(str(text).lower()) >= 0
+
+
+def row_matches_settings(item):
+    text = searchable_text(item)
+
+    all_terms = split_terms(top_filter)
+    if all_terms and not all(term in text for term in all_terms):
+        return False
+
+    include_terms = split_terms(include_filter)
+    if include_terms and not any(term in text for term in include_terms):
+        return False
+
+    exclude_terms = split_terms(exclude_filter)
+    if exclude_terms and any(term in text for term in exclude_terms):
+        return False
+
+    if epic_filter and not contains_text(item.get("epicSummary", ""), epic_filter):
+        return False
+
+    if story_filter and not contains_text(item.get("storySummary", ""), story_filter):
+        return False
+
+    if subtask_filter and not contains_text(item.get("subtaskSummary", ""), subtask_filter):
+        return False
+
+    return True
+
+
+visible_parent_keys = {
+    item["id"]
+    for item in flat_items
+    if row_matches_settings(item)
+}
 
 id_map = load_id_map(ID_MAP_CSV)
 
 out_rows = []
 
-for _, r in df.iterrows():
-    key = str(r[col_issue_key]).strip()
-    summary = str(r[col_summary]).strip()
-
-    if not key:
-        continue
+for item in flat_items:
+    summary = item["summary"]
 
     if AIT_SUMMARY_KEYWORD.lower() not in summary.lower():
         continue
 
-    parent_key = get_parent_key(r)
+    parent_key = item["parent"]
     if not parent_key:
         continue
 
-    finish_date = normalize_date(r[col_finish_wbs]) or normalize_date(r[col_due])
-    mapped_id = id_map.get(parent_key, "")
+    if parent_key not in visible_parent_keys:
+        continue
+
+    ms_issue_key = id_map.get(parent_key, "")
 
     out_rows.append(
         {
+            "MS_issue_key": ms_issue_key,
+            "ait_need_date": item["finish"],
             "parent_issue_key": parent_key,
-            "ait_need_date": finish_date,
-            "mapped_issue_key": mapped_id,
-            "ait_ticket_key": key,
+            "ait_issue_key": item["id"],
+            "parent_summary": by_id.get(parent_key, {}).get("summary", ""),
         }
     )
 
 out_df = pd.DataFrame(
     out_rows,
     columns=[
-        "parent_issue_key",
+        "MS_issue_key",
         "ait_need_date",
-        "mapped_issue_key",
-        "ait_ticket_key",
+        "parent_issue_key",
+        "ait_issue_key",
+        "parent_summary",
     ],
 )
 
@@ -218,4 +360,5 @@ out_df.to_csv(OUTPUT_CSV, index=False, encoding="utf-8-sig")
 
 print(f"created: {OUTPUT_CSV}")
 print(f"rows: {len(out_df)}")
+print(f"settings: {SETTINGS_JSON}")
 ```
