@@ -100,6 +100,7 @@ def split_terms(text):
 def load_settings(path):
     p = Path(path)
     if not p.exists():
+        print(f"warning: settings file not found: {path}")
         return {}
 
     with p.open("r", encoding="utf-8") as f:
@@ -109,10 +110,12 @@ def load_settings(path):
 def load_id_map(path):
     p = Path(path)
     if not p.exists():
+        print(f"warning: ID map file not found: {path}")
         return {}
 
     df_map = pd.read_csv(p, encoding="utf-8-sig").fillna("")
     if df_map.shape[1] < 2:
+        print(f"warning: ID map must have at least 2 columns: {path}")
         return {}
 
     col_from = df_map.columns[0]
@@ -128,6 +131,62 @@ def load_id_map(path):
     return mp
 
 
+def row_matches_column_filter(item, filter_model):
+    if not filter_model:
+        return True
+
+    field_map = {
+        "summary": "summary",
+        "taskSize": "taskSize",
+        "nextMilestone": "nextMilestone",
+        "day2nms": "day2nms",
+        "status": "status",
+        "assignee": "assignee",
+        "start": "start",
+        "end": "end",
+        "labels": "labels",
+        "priority": "priority",
+    }
+
+    for col_id, model in filter_model.items():
+        field = field_map.get(col_id)
+        if not field:
+            continue
+
+        value = str(item.get(field, "")).lower()
+
+        # ag-grid simple text filter
+        filter_type = model.get("type", "contains")
+        filter_text = str(model.get("filter", "")).lower()
+
+        if filter_type == "contains":
+            if filter_text not in value:
+                return False
+        elif filter_type == "notContains":
+            if filter_text in value:
+                return False
+        elif filter_type == "equals":
+            if value != filter_text:
+                return False
+        elif filter_type == "notEqual":
+            if value == filter_text:
+                return False
+        elif filter_type == "startsWith":
+            if not value.startswith(filter_text):
+                return False
+        elif filter_type == "endsWith":
+            if not value.endswith(filter_text):
+                return False
+        elif filter_type == "blank":
+            if value:
+                return False
+        elif filter_type == "notBlank":
+            if not value:
+                return False
+
+    return True
+
+
 df = pd.read_csv(INPUT_CSV, encoding="utf-8-sig").fillna("")
 
 col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
@@ -139,16 +198,22 @@ col_assignee = pick_col(df, ["Assignee"], "Assignee")
 col_labels = merge_duplicate_columns(df, "Labels")
 col_priority = pick_col(df, ["Priority"], "Priority")
 
+col_start_normal = pick_col(
+    df,
+    ["Custom field (Start date)", "Start date", "Start Date"],
+    "Custom field (Start date)",
+)
+
+col_end_normal = pick_col(
+    df,
+    ["Due date", "Due Date", "Custom field (Due date)", "End date"],
+    "Due date",
+)
+
 col_finish_wbs = pick_col(
     df,
     ["Custom field (Finish date (WBS Gantt-Chart))"],
     "Custom field (Finish date (WBS Gantt-Chart))",
-)
-
-col_due = pick_col(
-    df,
-    ["Due date", "Due Date", "Custom field (Due date)", "End date"],
-    "Due date",
 )
 
 col_wbs_inward = merge_duplicate_columns(
@@ -190,6 +255,9 @@ for _, r in df.iterrows():
     if not parent:
         parent = wbs_parent_map.get(key, "")
 
+    start = normalize_date(r[col_start_normal])
+    end = normalize_date(r[col_end_normal]) or normalize_date(r[col_finish_wbs])
+
     raw_items[key] = {
         "id": key,
         "type": str(r[col_issue_type]).strip(),
@@ -199,7 +267,12 @@ for _, r in df.iterrows():
         "assignee": str(r[col_assignee]).strip(),
         "labels": str(r[col_labels]).strip(),
         "priority": str(r[col_priority]).strip(),
-        "finish": normalize_date(r[col_finish_wbs]) or normalize_date(r[col_due]),
+        "start": start,
+        "end": end,
+        "finish": normalize_date(r[col_finish_wbs]) or normalize_date(r[col_end_normal]),
+        "taskSize": "",
+        "nextMilestone": "",
+        "day2nms": "",
     }
 
 
@@ -212,6 +285,30 @@ for key, item in raw_items.items():
         children[parent].append(key)
     else:
         roots.append(key)
+
+
+type_order = {
+    "Epic": 0,
+    "Story": 1,
+    "Task": 2,
+    "Sub-task": 3,
+    "Subtask": 3,
+}
+
+
+def base_sort_key(k):
+    x = raw_items[k]
+    return (
+        type_order.get(x["type"], 9),
+        x["start"] or x["finish"] or "9999-99-99",
+        x["id"],
+    )
+
+
+for k in children:
+    children[k].sort(key=base_sort_key)
+
+roots.sort(key=base_sort_key)
 
 
 def build_flat_items():
@@ -232,6 +329,7 @@ def build_flat_items():
             subtask_summary = item["summary"]
 
         item["level"] = level
+        item["hasChildren"] = len(children.get(key, [])) > 0
         item["epicSummary"] = epic_summary
         item["storySummary"] = story_summary
         item["subtaskSummary"] = subtask_summary
@@ -258,6 +356,7 @@ exclude_filter = settings.get("excludeFilter", "")
 epic_filter = settings.get("epicFilter", "")
 story_filter = settings.get("storyFilter", "")
 subtask_filter = settings.get("subtaskFilter", "")
+column_filter_model = settings.get("columnFilterModel", {})
 
 
 def searchable_text(item):
@@ -270,6 +369,9 @@ def searchable_text(item):
             item.get("assignee", ""),
             item.get("labels", ""),
             item.get("priority", ""),
+            item.get("taskSize", ""),
+            item.get("nextMilestone", ""),
+            item.get("day2nms", ""),
             item.get("epicSummary", ""),
             item.get("storySummary", ""),
             item.get("subtaskSummary", ""),
@@ -314,6 +416,7 @@ visible_parent_keys = {
     item["id"]
     for item in flat_items
     if row_matches_settings(item)
+    and row_matches_column_filter(item, column_filter_model)
 }
 
 id_map = load_id_map(ID_MAP_CSV)
