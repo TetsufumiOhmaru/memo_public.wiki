@@ -49,8 +49,10 @@ DEFAULT_SETTINGS = {
 }
 
 if len(sys.argv) >= 2:
-    with Path(sys.argv[1]).open("r", encoding="utf-8") as f:
-        DEFAULT_SETTINGS.update(json.load(f))
+    settings_path = Path(sys.argv[1])
+    if settings_path.exists():
+        with settings_path.open("r", encoding="utf-8") as f:
+            DEFAULT_SETTINGS.update(json.load(f))
 
 
 def pick_col(df, candidates, default_name):
@@ -127,9 +129,7 @@ def extract_issue_keys(text):
 
 
 def make_external_ms_name(name):
-    s = str(name or "").strip()
-    if not s:
-        s = "MS"
+    s = str(name or "").strip() or "MS"
     if s.startswith(EXTERNAL_MS_PREFIX):
         return s
     return EXTERNAL_MS_PREFIX + s
@@ -247,7 +247,6 @@ def load_external_links(path):
 
     key_col = df_links.columns[0]
     link_columns = [str(c).strip() for c in df_links.columns[1:] if str(c).strip()]
-
     links_by_key = {}
 
     for _, r in df_links.iterrows():
@@ -255,8 +254,7 @@ def load_external_links(path):
         if not key:
             continue
 
-        if key not in links_by_key:
-            links_by_key[key] = {}
+        links_by_key.setdefault(key, {})
 
         for col in link_columns:
             val = str(r[col]).strip()
@@ -268,7 +266,8 @@ def load_external_links(path):
 
 def compute_next_milestone(milestones):
     open_ms = [
-        ms for ms in milestones
+        ms
+        for ms in milestones
         if ms.get("status", "").lower() != "done"
         and ms.get("date")
         and not str(ms.get("name", "")).startswith(EXTERNAL_MS_PREFIX)
@@ -609,7 +608,9 @@ button, select {
     font-weight: 600;
 }
 
-.issue-key:hover, .summary-link:hover, .external-link:hover {
+.issue-key:hover,
+.summary-link:hover,
+.external-link:hover {
     text-decoration: underline;
 }
 
@@ -635,9 +636,17 @@ button, select {
     line-height: 14px;
 }
 
-.badge-epic { background: #d8c7ff; }
-.badge-story { background: #cce5ff; }
-.badge-sub { background: #e2f0d9; }
+.badge-epic {
+    background: #d8c7ff;
+}
+
+.badge-story {
+    background: #cce5ff;
+}
+
+.badge-sub {
+    background: #e2f0d9;
+}
 
 .toggle {
     cursor: pointer;
@@ -651,7 +660,9 @@ button, select {
     display: inline-block;
 }
 
-.dim-row { opacity: 0.38; }
+.dim-row {
+    opacity: 0.38;
+}
 
 .selected-grid-row {
     background: #fff3bf !important;
@@ -706,13 +717,24 @@ button, select {
     white-space: pre-line;
 }
 
+.month-minor-line {
+    position: absolute;
+    top: var(--header-height);
+    bottom: 0;
+    width: 1px;
+    background: rgba(0,0,0,0.10);
+    z-index: 0;
+}
+
 .timeline-row {
     position: absolute;
     border-bottom: 1px solid #eee;
     box-sizing: border-box;
 }
 
-.timeline-row.dim { opacity: 0.38; }
+.timeline-row.dim {
+    opacity: 0.38;
+}
 
 .timeline-row.selected-timeline-row {
     background: #fff3bf;
@@ -809,10 +831,21 @@ button, select {
     outline: 3px solid #ffab00;
 }
 
-.timeline-bar.epic { background: #7e57c2; }
-.timeline-bar.story { background: #2f80ed; }
-.timeline-bar.sub { background: #43a047; }
-.timeline-bar.blocked { background: #d35400; }
+.timeline-bar.epic {
+    background: #7e57c2;
+}
+
+.timeline-bar.story {
+    background: #2f80ed;
+}
+
+.timeline-bar.sub {
+    background: #43a047;
+}
+
+.timeline-bar.blocked {
+    background: #d35400;
+}
 
 .today-line {
     position: absolute;
@@ -841,8 +874,13 @@ button, select {
     border: 2px solid #333;
 }
 
-.milestone.done { background: #36b37e; }
-.milestone.open { background: #ffab00; }
+.milestone.done {
+    background: #36b37e;
+}
+
+.milestone.open {
+    background: #ffab00;
+}
 
 .milestone-label {
     position: absolute;
@@ -858,8 +896,13 @@ button, select {
     text-align: center;
 }
 
-.milestone-label.top { top: 0px; }
-.milestone-label.bottom { top: 16px; }
+.milestone-label.top {
+    top: 0px;
+}
+
+.milestone-label.bottom {
+    top: 16px;
+}
 
 .sub-milestone {
     position: absolute;
@@ -872,8 +915,13 @@ button, select {
     border: 1px solid #333;
 }
 
-.sub-milestone.done { background: #36b37e; }
-.sub-milestone.open { background: #ffab00; }
+.sub-milestone.done {
+    background: #36b37e;
+}
+
+.sub-milestone.open {
+    background: #ffab00;
+}
 
 .sub-milestone-label {
     position: absolute;
@@ -1309,7 +1357,8 @@ function fmtWeek(d) {
 
 function fmtQuarter(d) {
     const q = Math.floor(d.getMonth() / 3) + 1;
-    return d.getFullYear() + "\nQ" + q;
+    const m1 = d.getMonth() + 1;
+    return d.getFullYear() + "\nQ" + q + "\n" + m1 + " " + (m1 + 1) + " " + (m1 + 2);
 }
 
 function fmtYear(d) {
@@ -1569,6 +1618,32 @@ function nextMilestoneRenderer(params) {
 
     const prefix = ms.type === "subMS" ? "sub: " : "";
     return `${prefix}${ms.name} (${ms.date})`;
+}
+
+function calcLinkColumnWidth(name) {
+    return Math.max(45, Math.min(140, String(name || "").length * 8 + 14));
+}
+
+function linkValueGetter(params) {
+    const colName = params.colDef.headerName;
+    if (!params.data || !params.data.externalLinks) return "";
+    return params.data.externalLinks[colName] || "";
+}
+
+function linkRenderer(params) {
+    const url = params.value;
+    if (!url) return "";
+
+    const colName = params.colDef.headerName;
+
+    return `
+        <a href="${url}"
+           class="external-link"
+           target="_blank"
+           onclick="event.stopPropagation()">
+           ${colName}
+        </a>
+    `;
 }
 
 function getDisplayedGridRows() {
@@ -1957,6 +2032,25 @@ function drawTimeline(rows) {
 
         header.appendChild(label);
         curLabel = nextLabelDate(curLabel);
+    }
+
+    if (scaleMode === "quarter") {
+        let monthCursor = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+
+        while (monthCursor <= maxDate) {
+            const x = labelWidth + daysBetween(minDate, monthCursor) * DW;
+
+            const line = document.createElement("div");
+            line.className = "month-minor-line";
+            line.style.left = x + "px";
+            gantt.appendChild(line);
+
+            monthCursor = new Date(
+                monthCursor.getFullYear(),
+                monthCursor.getMonth() + 1,
+                1
+            );
+        }
     }
 
     if (scaleMode === "week") {
