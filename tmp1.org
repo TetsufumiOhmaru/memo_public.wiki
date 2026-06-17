@@ -13,8 +13,9 @@ CSV_FILE = "Jira.csv"
 OUT_FILE = "jira_timeline.html"
 JIRA_BASE_URL = "https://iiiiii-jira.atlassian.net"
 
-AIT_NEED_DATES_CSV = "AIT_need_dates.csv"
-AIT_MS_NAME = "AIT need date"
+AIT_NEED_DATES_CSV = "AIT/AIT_need_dates.csv"
+AIT_MS_NAME = "AIT"
+EXTERNAL_MS_PREFIX = "◆"
 
 LINKS_CSV = "Links.csv"
 
@@ -125,6 +126,15 @@ def extract_issue_keys(text):
     return re.findall(r"\b[A-Z][A-Z0-9_]+-\d+\b", str(text or ""))
 
 
+def make_external_ms_name(name):
+    s = str(name or "").strip()
+    if not s:
+        s = "MS"
+    if s.startswith(EXTERNAL_MS_PREFIX):
+        return s
+    return EXTERNAL_MS_PREFIX + s
+
+
 def parse_ms_block(description):
     text = str(description or "")
     m = re.search(r"\[MS\](.*?)\[/MS\]", text, flags=re.S | re.I)
@@ -213,7 +223,7 @@ def load_ait_need_date_ms(path):
             continue
 
         ms_obj = {
-            "name": AIT_MS_NAME,
+            "name": make_external_ms_name(AIT_MS_NAME),
             "date": date,
             "status": "open",
             "sub": [],
@@ -259,7 +269,9 @@ def load_external_links(path):
 def compute_next_milestone(milestones):
     open_ms = [
         ms for ms in milestones
-        if ms.get("status", "").lower() != "done" and ms.get("date")
+        if ms.get("status", "").lower() != "done"
+        and ms.get("date")
+        and not str(ms.get("name", "")).startswith(EXTERNAL_MS_PREFIX)
     ]
     if not open_ms:
         return "", ""
@@ -1132,6 +1144,10 @@ function linkRenderer(params) {
     `;
 }
 
+function isExternalMsName(name) {
+    return String(name || "").startsWith("◆");
+}
+
 function subMsMonthKey(dateStr) {
     return String(dateStr || "").slice(0, 7);
 }
@@ -1218,6 +1234,8 @@ function effectiveNextMilestone(row) {
     const list = [];
 
     (row.milestones || []).forEach(ms => {
+        if (isExternalMsName(ms.name)) return;
+
         if (ms.status !== "done" && ms.date) {
             list.push({name: ms.name, date: ms.date, type: "MS"});
         }
@@ -1225,6 +1243,8 @@ function effectiveNextMilestone(row) {
 
     if (msSub) {
         (row.subMilestones || []).forEach(sub => {
+            if (isExternalMsName(sub.name)) return;
+
             if (sub.status !== "done" && sub.date) {
                 list.push({name: sub.name, date: sub.date, type: "subMS"});
             }
