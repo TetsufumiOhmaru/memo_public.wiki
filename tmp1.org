@@ -16,6 +16,8 @@ JIRA_BASE_URL = "https://iiiiii-jira.atlassian.net"
 AIT_NEED_DATES_CSV = "AIT_need_dates.csv"
 AIT_MS_NAME = "AIT need date"
 
+LINKS_CSV = "Links.csv"
+
 DEFAULT_SETTINGS = {
     "topFilter": "",
     "includeFilter": "",
@@ -224,6 +226,36 @@ def load_ait_need_date_ms(path):
     return result
 
 
+def load_external_links(path):
+    p = Path(path)
+    if not p.exists():
+        return [], {}
+
+    df_links = pd.read_csv(p, encoding="utf-8-sig").fillna("")
+    if df_links.shape[1] < 2:
+        return [], {}
+
+    key_col = df_links.columns[0]
+    link_columns = [str(c).strip() for c in df_links.columns[1:] if str(c).strip()]
+
+    links_by_key = {}
+
+    for _, r in df_links.iterrows():
+        key = str(r[key_col]).strip()
+        if not key:
+            continue
+
+        if key not in links_by_key:
+            links_by_key[key] = {}
+
+        for col in link_columns:
+            val = str(r[col]).strip()
+            if val and val.lower() != "nan":
+                links_by_key[key][col] = val
+
+    return link_columns, links_by_key
+
+
 def compute_next_milestone(milestones):
     open_ms = [
         ms for ms in milestones
@@ -239,6 +271,11 @@ csv_path = Path(CSV_FILE)
 csv_mtime = datetime.fromtimestamp(csv_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
 
 df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
+
+link_columns, links_by_key = load_external_links(LINKS_CSV)
+
+for link_col in link_columns:
+    DEFAULT_SETTINGS["visibleColumns"].setdefault(f"link::{link_col}", True)
 
 col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
 col_issue_type = pick_col(df, ["Issue Type", "Issue type", "Type"], "Issue Type")
@@ -358,6 +395,7 @@ for _, r in df.iterrows():
         "nextMilestone": next_ms_name,
         "nextMilestoneDate": next_ms_date,
         "day2nms": "",
+        "externalLinks": links_by_key.get(key, {}),
     }
 
 children = {k: [] for k in items}
@@ -559,7 +597,7 @@ button, select {
     font-weight: 600;
 }
 
-.issue-key:hover, .summary-link:hover {
+.issue-key:hover, .summary-link:hover, .external-link:hover {
     text-decoration: underline;
 }
 
@@ -568,6 +606,13 @@ button, select {
     text-overflow: ellipsis;
     cursor: pointer;
     color: #172b4d;
+}
+
+.external-link {
+    color: #0052cc;
+    text-decoration: none;
+    font-size: 11px;
+    font-weight: 600;
 }
 
 .badge {
@@ -994,6 +1039,7 @@ button, select {
     <label><input type="checkbox" id="col_end" onchange="applyColumnVisibility()"> Due</label>
     <label><input type="checkbox" id="col_labels" onchange="applyColumnVisibility()"> Labels</label>
     <label><input type="checkbox" id="col_priority" onchange="applyColumnVisibility()"> Priority</label>
+    <span id="dynamicLinkColumnToggles"></span>
 </div>
 
 <div id="main">
@@ -1014,6 +1060,7 @@ button, select {
 <script>
 const allRowsBase = __ROW_DATA__;
 const defaultSettings = __DEFAULT_SETTINGS__;
+const linkColumns = __LINK_COLUMNS__;
 
 let allRows = allRowsBase;
 let byId = Object.fromEntries(allRows.map(r => [r.id, r]));
@@ -1045,6 +1092,11 @@ let visibleColumns = defaultSettings.visibleColumns || {
     priority: false
 };
 
+linkColumns.forEach(col => {
+    const key = "link::" + col;
+    if (!(key in visibleColumns)) visibleColumns[key] = true;
+});
+
 let syncLock = false;
 let gridScrollEl = null;
 
@@ -1053,6 +1105,32 @@ const ROW_HEIGHT_SUB_BASE = 42;
 const SUB_LANE_HEIGHT = 12;
 const HEADER_HEIGHT = 46;
 const GANTT_LABEL_WIDTH_GANTT_ONLY = 230;
+
+function calcLinkColumnWidth(name) {
+    return Math.max(45, Math.min(140, String(name || "").length * 8 + 14));
+}
+
+function linkValueGetter(params) {
+    const colName = params.colDef.headerName;
+    if (!params.data || !params.data.externalLinks) return "";
+    return params.data.externalLinks[colName] || "";
+}
+
+function linkRenderer(params) {
+    const url = params.value;
+    if (!url) return "";
+
+    const colName = params.colDef.headerName;
+
+    return `
+        <a href="${url}"
+           class="external-link"
+           target="_blank"
+           onclick="event.stopPropagation()">
+           ${colName}
+        </a>
+    `;
+}
 
 function subMsMonthKey(dateStr) {
     return String(dateStr || "").slice(0, 7);
@@ -1226,6 +1304,8 @@ function splitTerms(text) {
 }
 
 function searchableText(row) {
+    const linkText = Object.values(row.externalLinks || {}).join(" ");
+
     return [
         row.id,
         row.type,
@@ -1239,7 +1319,8 @@ function searchableText(row) {
         row.nextMilestoneDate,
         row.epicSummary,
         row.storySummary,
-        row.subtaskSummary
+        row.subtaskSummary,
+        linkText
     ].join(" ").toLowerCase();
 }
 
@@ -1501,6 +1582,20 @@ function selectIssue(id, scrollIntoView=false) {
     drawTimeline(getDisplayedGridRows());
 }
 
+const linkColumnDefs = linkColumns.map(col => ({
+    headerName: col,
+    colId: "link::" + col,
+    valueGetter: linkValueGetter,
+    cellRenderer: linkRenderer,
+    width: calcLinkColumnWidth(col),
+    minWidth: 45,
+    maxWidth: 140,
+    sortable: false,
+    filter: false,
+    resizable: true,
+    cellStyle: { textAlign: "center" }
+}));
+
 const gridOptions = {
     rowData: buildVisibleRows(),
     headerHeight: HEADER_HEIGHT,
@@ -1523,6 +1618,7 @@ const gridOptions = {
         { field: "taskSize", headerName: "Size", width: 58, sortable: true, filter: true },
         { field: "nextMilestone", headerName: "Next MS", width: 130, sortable: true, filter: true, cellRenderer: nextMilestoneRenderer },
         { field: "day2nms", headerName: "Day2NMS", width: 82, sortable: true, filter: true, cellRenderer: day2nmsRenderer },
+        ...linkColumnDefs,
         { field: "status", headerName: "Status", width: 82, sortable: true, filter: true },
         { field: "assignee", headerName: "Assignee", width: 84, sortable: true, filter: true },
         { field: "start", headerName: "Start", width: 78, sortable: true, filter: true },
@@ -1584,6 +1680,16 @@ if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {
 }
 
 function initColumnMenu() {
+    const linkToggleHost = document.querySelector("#dynamicLinkColumnToggles");
+    linkToggleHost.innerHTML = "";
+
+    linkColumns.forEach(col => {
+        const key = "link::" + col;
+        const label = document.createElement("label");
+        label.innerHTML = `<input type="checkbox" id="col_${key}" onchange="applyColumnVisibility()"> ${col}`;
+        linkToggleHost.appendChild(label);
+    });
+
     [
         "taskSize",
         "nextMilestone",
@@ -1597,6 +1703,12 @@ function initColumnMenu() {
     ].forEach(col => {
         const el = document.querySelector("#col_" + col);
         if (el) el.checked = visibleColumns[col] !== false;
+    });
+
+    linkColumns.forEach(col => {
+        const key = "link::" + col;
+        const el = document.getElementById("col_" + key);
+        if (el) el.checked = visibleColumns[key] !== false;
     });
 }
 
@@ -1617,6 +1729,15 @@ function applyColumnVisibility() {
 
         visibleColumns[col] = el.checked;
         gridApi.setColumnsVisible([col], el.checked);
+    });
+
+    linkColumns.forEach(col => {
+        const key = "link::" + col;
+        const el = document.getElementById("col_" + key);
+        if (!el) return;
+
+        visibleColumns[key] = el.checked;
+        gridApi.setColumnsVisible([key], el.checked);
     });
 
     setTimeout(() => {
@@ -2237,6 +2358,7 @@ html = (
     html
     .replace("__ROW_DATA__", json.dumps(row_data, ensure_ascii=False))
     .replace("__DEFAULT_SETTINGS__", json.dumps(DEFAULT_SETTINGS, ensure_ascii=False))
+    .replace("__LINK_COLUMNS__", json.dumps(link_columns, ensure_ascii=False))
     .replace("__CSV_MTIME__", csv_mtime)
 )
 
