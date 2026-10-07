@@ -1,4 +1,14 @@
 ```
-$r = Invoke-RestMethod -Method Get -Uri "https://xxxxx.atlassian.net/rest/api/3/issue/PROP-273/editmeta" -Headers $headers
-$r.fields.PSObject.Properties | Select-Object Name,@{N="Field";E={$_.Value.name}}
+$body = @{
+    fields = @{
+        customfield_10584 = "2026-10-08"
+        customfield_10585 = "2026-10-15"
+    }
+} | ConvertTo-Json
+
+Invoke-RestMethod `
+    -Method Put `
+    -Uri "https://xxxxx.atlassian.net/rest/api/3/issue/PROP-273" `
+    -Headers $headers `
+    -Body $body
 ```
