@@ -1,12 +1,8 @@
 ```
-issue_key = "PROP-XXX"
+$issue = "PROP-XXX"
 
-r = requests.get(
-    f"{JIRA_URL}/rest/api/3/issue/{issue_key}?fields=issuelinks",
-    headers=headers,
-    auth=auth
-)
-
-print(r.status_code)
-print(r.text)
+Invoke-RestMethod `
+  -Uri "$baseUrl/rest/api/3/issue/$issue`?fields=summary,issuelinks" `
+  -Headers @{Authorization=("Basic " + $auth); Accept="application/json"} |
+  ConvertTo-Json -Depth 10
 ```
