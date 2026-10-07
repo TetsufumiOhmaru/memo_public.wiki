@@ -9,23 +9,21 @@ auth = HTTPBasicAuth(
     os.environ["JIRA_TOKEN"]
 )
 
-payload = {
-    "type": {"name": "Hierarchy link (WBSGantt)"},
-    "outwardIssue": {"key": "PROP-281"},
-    "inwardIssue": {"key": "PROP-296"}
+headers = {
+    "Accept": "application/json",
+    "Content-Type": "application/json"
 }
 
-r = requests.post(
-    f"{jira}/rest/api/3/issueLink",
+r = requests.put(
+    f"{jira}/rest/api/3/issue/PROP-296",
     auth=auth,
-    headers={
-        "Accept": "application/json",
-        "Content-Type": "application/json"
-    },
-    json=payload
+    headers=headers,
+    json={
+        "fields": {
+            "parent": {"key": "PROP-273"}
+        }
+    }
 )
 
-print(r.status_code)
-print(r.text)
-r.raise_for_status()
+print("Parent update:", r.status_code, r.text)
 ```
