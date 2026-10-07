@@ -1,56 +1,12 @@
 ```
-import os
-import requests
-from requests.auth import HTTPBasicAuth
-
-JIRA_URL = os.environ["JIRA_URL"]
-EMAIL = os.environ["JIRA_EMAIL"]
-TOKEN = os.environ["JIRA_TOKEN"]
-
-# ★ WBS Ganttで作った「子Task」のキーに変更
-ISSUE_KEY = "PROP-XXX"
-
-url = f"{JIRA_URL}/rest/api/3/issue/{ISSUE_KEY}"
-
-params = {
-    "fields": "summary,issuetype,parent,issuelinks"
-}
+issue_key = "PROP-XXX"
 
 r = requests.get(
-    url,
-    params=params,
-    auth=HTTPBasicAuth(EMAIL, TOKEN),
-    headers={"Accept": "application/json"}
+    f"{JIRA_URL}/rest/api/3/issue/{issue_key}?fields=issuelinks",
+    headers=headers,
+    auth=auth
 )
 
-r.raise_for_status()
-data = r.json()
-
-print("Key :", data["key"])
-print("Summary :", data["fields"]["summary"])
-print("Type :", data["fields"]["issuetype"]["name"])
-
-parent = data["fields"].get("parent")
-print("Jira parent :", parent["key"] if parent else "None")
-
-print("\n--- Issue Links ---")
-
-for link in data["fields"].get("issuelinks", []):
-    link_type = link["type"]
-
-    print("\nLink type :", link_type["name"])
-    print("Inward    :", link_type["inward"])
-    print("Outward   :", link_type["outward"])
-
-    if "inwardIssue" in link:
-        issue = link["inwardIssue"]
-        print("Direction : inward")
-        print("Issue     :", issue["key"])
-        print("Summary   :", issue["fields"]["summary"])
-
-    if "outwardIssue" in link:
-        issue = link["outwardIssue"]
-        print("Direction : outward")
-        print("Issue     :", issue["key"])
-        print("Summary   :", issue["fields"]["summary"])
+print(r.status_code)
+print(r.text)
 ```
