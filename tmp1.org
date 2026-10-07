@@ -1,80 +1,56 @@
 ```
+import os
 import requests
 from requests.auth import HTTPBasicAuth
-from getpass import getpass
 
-JIRA_URL = "https://xxxxx.atlassian.net"
-PROJECT = "PROP"
+JIRA_URL = os.environ["JIRA_URL"]
+EMAIL = os.environ["JIRA_EMAIL"]
+TOKEN = os.environ["JIRA_TOKEN"]
 
-EMAIL = input("Jira email: ")
-TOKEN = getpass("API token: ")
+# ★ WBS Ganttで作った「子Task」のキーに変更
+ISSUE_KEY = "PROP-XXX"
 
-auth = HTTPBasicAuth(EMAIL, TOKEN)
+url = f"{JIRA_URL}/rest/api/3/issue/{ISSUE_KEY}"
 
-headers = {
-    "Accept": "application/json",
-    "Content-Type": "application/json"
+params = {
+    "fields": "summary,issuetype,parent,issuelinks"
 }
 
+r = requests.get(
+    url,
+    params=params,
+    auth=HTTPBasicAuth(EMAIL, TOKEN),
+    headers={"Accept": "application/json"}
+)
 
-def create_issue(summary, issue_type, parent):
-    payload = {
-        "fields": {
-            "project": {"key": PROJECT},
-            "summary": summary,
-            "issuetype": {"name": issue_type},
-            "parent": {"key": parent}
-        }
-    }
+r.raise_for_status()
+data = r.json()
 
-    r = requests.post(
-        f"{JIRA_URL}/rest/api/3/issue",
-        auth=auth,
-        headers=headers,
-        json=payload
-    )
+print("Key :", data["key"])
+print("Summary :", data["fields"]["summary"])
+print("Type :", data["fields"]["issuetype"]["name"])
 
-    if not r.ok:
-        print(f"ERROR {r.status_code}")
-        print(r.text)
-        raise RuntimeError("Jira issue creation failed")
+parent = data["fields"].get("parent")
+print("Jira parent :", parent["key"] if parent else "None")
 
-    key = r.json()["key"]
-    print(f"Created {key}: {summary}")
-    return key
+print("\n--- Issue Links ---")
 
+for link in data["fields"].get("issuelinks", []):
+    link_type = link["type"]
 
-current_story = None
+    print("\nLink type :", link_type["name"])
+    print("Inward    :", link_type["inward"])
+    print("Outward   :", link_type["outward"])
 
-with open("test.org", encoding="utf-8") as f:
-    for line in f:
+    if "inwardIssue" in link:
+        issue = link["inwardIssue"]
+        print("Direction : inward")
+        print("Issue     :", issue["key"])
+        print("Summary   :", issue["fields"]["summary"])
 
-        line = line.strip()
-
-        if not line.startswith("*"):
-            continue
-
-        level = len(line) - len(line.lstrip("*"))
-        title = line[level:].strip()
-
-        # Level 1 = 既存Epic
-        if level == 1:
-            epic_key = title
-            print(f"Using existing Epic: {epic_key}")
-
-        # Level 2 = Story新規作成
-        elif level == 2:
-            current_story = create_issue(
-                title,
-                "Story",
-                epic_key
-            )
-
-        # Level 3 = Sub-task新規作成
-        elif level == 3:
-            create_issue(
-                title,
-                "Sub-task",
-                current_story
-            )
+    if "outwardIssue" in link:
+        issue = link["outwardIssue"]
+        print("Direction : outward")
+        print("Issue     :", issue["key"])
+        print("Summary   :", issue["fields"]["summary"])
 ```
