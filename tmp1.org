@@ -1,27 +1,4 @@
 ```
-$body = @{
-    fields = @{
-        description = @{
-            type = "doc"
-            version = 1
-            content = @(
-                @{
-                    type = "paragraph"
-                    content = @(
-                        @{
-                            type = "text"
-                            text = "API TEST"
-                        }
-                    )
-                }
-            )
-        }
-    }
-} | ConvertTo-Json -Depth 10
-
-Invoke-RestMethod `
-    -Method Put `
-    -Uri "https://xxxxx.atlassian.net/rest/api/3/issue/PROP-273" `
-    -Headers $headers `
-    -Body $body
+$r = Invoke-RestMethod -Method Get -Uri "https://xxxxx.atlassian.net/rest/api/3/mypermissions?projectKey=PROP&permissions=DELETE_ISSUES" -Headers $headers
+$r.permissions.DELETE_ISSUES
 ```
