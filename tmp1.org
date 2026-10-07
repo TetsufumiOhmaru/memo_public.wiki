@@ -1,8 +1,83 @@
 ```
-$issue = "PROP-XXX"
+import os
+import requests
+from requests.auth import HTTPBasicAuth
 
-Invoke-RestMethod `
-  -Uri "$baseUrl/rest/api/3/issue/$issue`?fields=summary,issuelinks" `
-  -Headers @{Authorization=("Basic " + $auth); Accept="application/json"} |
-  ConvertTo-Json -Depth 10
+JIRA_URL = os.environ["JIRA_URL"]
+EMAIL = os.environ["JIRA_EMAIL"]
+TOKEN = os.environ["JIRA_TOKEN"]
+
+PROJECT = "PROP"
+
+# ★ API Test Subtask のチケット番号に変更
+PARENT_KEY = "PROP-XXX"
+
+auth = HTTPBasicAuth(EMAIL, TOKEN)
+
+headers = {
+    "Accept": "application/json",
+    "Content-Type": "application/json"
+}
+
+# -------------------------
+# 1. Taskを新規作成
+# -------------------------
+
+payload = {
+    "fields": {
+        "project": {"key": PROJECT},
+        "summary": "Python WBS Child Test",
+        "issuetype": {"name": "Task"}
+    }
+}
+
+r = requests.post(
+    f"{JIRA_URL}/rest/api/3/issue",
+    auth=auth,
+    headers=headers,
+    json=payload
+)
+
+if not r.ok:
+    print("Task creation failed")
+    print(r.status_code)
+    print(r.text)
+    raise SystemExit
+
+child_key = r.json()["key"]
+print("Created:", child_key)
+
+
+# -------------------------
+# 2. WBS hierarchy link
+#    親 contains 子
+# -------------------------
+
+link_payload = {
+    "type": {
+        "name": "Hierarchy link (WBSGantt)"
+    },
+    "outwardIssue": {
+        "key": PARENT_KEY
+    },
+    "inwardIssue": {
+        "key": child_key
+    }
+}
+
+r = requests.post(
+    f"{JIRA_URL}/rest/api/3/issueLink",
+    auth=auth,
+    headers=headers,
+    json=link_payload
+)
+
+if not r.ok:
+    print("Link creation failed")
+    print(r.status_code)
+    print(r.text)
+    raise SystemExit
+
+print(f"Linked: {PARENT_KEY} contains {child_key}")
+print("SUCCESS")
 ```
