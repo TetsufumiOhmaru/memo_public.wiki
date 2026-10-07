@@ -1,22 +1,4 @@
 ```
-$pair = "メールアドレス:APIトークン"
-$auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
-
-$headers = @{
-    Authorization = "Basic $auth"
-    Accept = "application/json"
-    "Content-Type" = "application/json"
-}
-
-$body = @{
-    fields = @{
-        summary = "API TEST PROP-273"
-    }
-} | ConvertTo-Json
-
-Invoke-RestMethod `
-    -Method Put `
-    -Uri "https://xxxxx.atlassian.net/rest/api/3/issue/PROP-273" `
-    -Headers $headers `
-    -Body $body
+$r = Invoke-RestMethod -Method Get -Uri "https://xxxxx.atlassian.net/rest/api/3/issue/PROP-273/editmeta" -Headers $headers
+$r.fields.PSObject.Properties | Select-Object Name,@{N="Field";E={$_.Value.name}}
 ```
