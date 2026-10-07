@@ -1,4 +1,8 @@
 ```
-$r = Invoke-RestMethod -Method Get -Uri "https://xxxxx.atlassian.net/rest/api/3/mypermissions?projectKey=PROP&permissions=DELETE_ISSUES" -Headers $headers
-$r.permissions.DELETE_ISSUES
+$r = Invoke-RestMethod `
+  -Method Get `
+  -Uri "https://xxxxx.atlassian.net/rest/api/3/project/PROP/role" `
+  -Headers $headers
+
+$r
 ```
