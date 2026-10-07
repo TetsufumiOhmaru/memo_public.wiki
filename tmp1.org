@@ -1,83 +1,31 @@
 ```
-import os
-import requests
-from requests.auth import HTTPBasicAuth
+# 1. 間違ったリンクを削除
+Invoke-RestMethod `
+  -Uri "$baseUrl/rest/api/3/issueLink/163599" `
+  -Headers @{Authorization=("Basic " + $auth); Accept="application/json"} `
+  -Method Delete
 
-JIRA_URL = os.environ["JIRA_URL"]
-EMAIL = os.environ["JIRA_EMAIL"]
-TOKEN = os.environ["JIRA_TOKEN"]
-
-PROJECT = "PROP"
-
-# ★ API Test Subtask のチケット番号に変更
-PARENT_KEY = "PROP-XXX"
-
-auth = HTTPBasicAuth(EMAIL, TOKEN)
-
-headers = {
-    "Accept": "application/json",
-    "Content-Type": "application/json"
-}
-
-# -------------------------
-# 1. Taskを新規作成
-# -------------------------
-
-payload = {
-    "fields": {
-        "project": {"key": PROJECT},
-        "summary": "Python WBS Child Test",
-        "issuetype": {"name": "Task"}
+# 2. 正しいリンク内容を作成
+$body = @{
+    type = @{
+        name = "Hierarchy link (WBSGantt)"
     }
-}
-
-r = requests.post(
-    f"{JIRA_URL}/rest/api/3/issue",
-    auth=auth,
-    headers=headers,
-    json=payload
-)
-
-if not r.ok:
-    print("Task creation failed")
-    print(r.status_code)
-    print(r.text)
-    raise SystemExit
-
-child_key = r.json()["key"]
-print("Created:", child_key)
-
-
-# -------------------------
-# 2. WBS hierarchy link
-#    親 contains 子
-# -------------------------
-
-link_payload = {
-    "type": {
-        "name": "Hierarchy link (WBSGantt)"
-    },
-    "outwardIssue": {
-        "key": PARENT_KEY
-    },
-    "inwardIssue": {
-        "key": child_key
+    inwardIssue = @{
+        key = "PROP-281"
     }
-}
+    outwardIssue = @{
+        key = "PROP-296"
+    }
+} | ConvertTo-Json -Depth 5
 
-r = requests.post(
-    f"{JIRA_URL}/rest/api/3/issueLink",
-    auth=auth,
-    headers=headers,
-    json=link_payload
-)
-
-if not r.ok:
-    print("Link creation failed")
-    print(r.status_code)
-    print(r.text)
-    raise SystemExit
-
-print(f"Linked: {PARENT_KEY} contains {child_key}")
-print("SUCCESS")
+# 3. Jiraへ送信
+Invoke-RestMethod `
+  -Uri "$baseUrl/rest/api/3/issueLink" `
+  -Headers @{
+      Authorization = ("Basic " + $auth)
+      Accept = "application/json"
+      "Content-Type" = "application/json"
+  } `
+  -Method Post `
+  -Body $body
 ```
