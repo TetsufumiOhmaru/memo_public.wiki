@@ -1,9 +1,13 @@
 [[https://sam.gov/workspace/contract/opp/e6202881ff8d4b8b8c219622f8f87291/view][SAM.gov]]
 
 ```
+(in-package "editor")
+
 (add-hook '*calc-mode-hook*
           #'(lambda ()
               (set-buffer-local-fonts
                '((:charset-spec cp932 :size 16)))))
+
+(in-package "user")
 ```
 
