@@ -1,5 +1,6 @@
 [[https://sam.gov/workspace/contract/opp/e6202881ff8d4b8b8c219622f8f87291/view][SAM.gov]]
-'''
+
+```
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;[[https://nobu-k1983.hatenadiary.org/entry/20100826/1282826924][xyzzyのキーワード設定 - 四苦Hackな日々]]
 ;テキストモード時の色設定
@@ -283,4 +284,4 @@ t)
 (global-set-key #\F20 'next-buffer)
 (set-extended-key-translate-table exkey-S-C-tab #\F21)
 (global-set-key #\F21 'previous-buffer)
-'''
+```
