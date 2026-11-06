@@ -1,1 +1,285 @@
 [[https://sam.gov/workspace/contract/opp/e6202881ff8d4b8b8c219622f8f87291/view][SAM.gov]]
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;[[https://nobu-k1983.hatenadiary.org/entry/20100826/1282826924][xyzzyのキーワード設定 - 四苦Hackな日々]]
+;テキストモード時の色設定
+(add-hook '*text-mode-hook*
+  (function (lambda () (setq abbrev-mode t)
+			  (setq highlight-keyword t))))
+
+;;grep 結果からダブルクリックでファイルを開く
+;;[[http://hie.s64.xrea.com/xyzzy/note/search.html#grep-mouse-left-press][xyzzy の音 - 検索]]
+(defun grep-mouse-left-press ()
+  (interactive)
+  (let ((click (mod *last-mouse-click-count* 6)))
+    (if (= click 2)
+        (first-error)
+      (mouse-left-press))))
+
+(defvar *grep-map* nil)
+(unless *grep-map*
+  (setq *grep-map* (make-sparse-keymap))
+  (define-key *grep-map* #\LBtnDown 'grep-mouse-left-press))
+(add-hook 'ed::*grep-hook* #'(lambda () (use-keymap *grep-map*)))
+(add-hook 'ed::*grepd-hook* #'(lambda () (use-keymap *grep-map*)))
+;;テキストの色を変更する
+(defvar *text-mode-formats*
+  (compile-regexp-keyword-list
+   '(
+	 ;("^[□■◇◆○●\.\-].*" t (:color 10 0 :bold :underline))
+	 ;("^[@].*" t 6)
+	 ;("^[\*].*" t 3)  ;以下のように書けばとりあえず設定は可能。
+	 ;("^1.*" t (:color 10 1 :bold))
+	 ;("^2.*" t (:color 10 2 :bold))
+	 ;("^3.*" t (:color 10 3 :bold))
+	 ;("^4.*" t (:color 10 4 :bold))
+	 ;("^5.*" t (:color 10 5 :bold))
+	 ;("^6.*" t (:color 10 6 :bold))
+	 ;("^7.*" t (:color 10 7 :bold))
+	 ;("^8.*" t (:color 10 8 :bold))
+	 ;("^9.*" t (:color 10 9 :bold))
+	 ;("^a.*" t (:color 1 0 :bold))
+	 ;("^b.*" t (:color 2 0 :bold))
+	 ;("^c.*" t (:color 3 0 :bold))
+	 ;("^d.*" t (:color 4 0 :bold))
+	 ;("^e.*" t (:color 5 0 :bold))
+	 ;("^f.*" t (:color 6 0 :bold))
+	 ;("^g.*" t (:color 7 0 :bold))
+	 ;("^h.*" t (:color 8 0 :bold))
+	 ;("^i.*" t (:color 9 0 :bold))
+	 ;("^j.*" t (:color 10 0 :bold))
+	 ;("^k.*" t (:color 11 0 :bold))
+	 ;("^l.*" t (:color 12 0 :bold))
+	 ;("^m.*" t (:color 13 0 :bold))
+	 ;("^n.*" t (:color 14 0 :bold))
+	 ;("^o.*" t (:color 15 0 :bold))
+	 ;("^p.*" t (:color 16 0 :bold))
+	 ("^\\* .*" t (:color 12 3))
+	 ;("^\\*\\* .*" t (:color 12 5))
+	 ;("^\\*\\*\\* .*" t (:color 12 2))
+	 ("^\\*\\* .*" t (:color 3 0 :bold :underline))
+	 ("^\\*\\*\\* .*" t (:color 1 0))
+	 ("^\\*\\*\\*\\* .*" t (:color 2 0))
+	 ;("^[□■◇◆○●\.\-].*" t (:color 10 0 :bold :underline))
+	 ;("^[@].*" t 6)
+	 ;("^[\*].*" t 3)  ;以下のように書けばとりあえず設定は可能。
+         ;
+         ;for grep
+	 ;("^<\\*>:\\*:\\* .*" t (:color 12 3))
+         (":*:\\* .*" t (:color 12 3))
+	 (":*:\\*\\* .*" t (:color 3 0 :bold :underline))
+	 (":*:\\*\\*\\* .*" t (:color 1 0))
+	 (":*:\\*\\*\\*\\* .*" t (:color 2 0))
+	 )
+   )
+  ) ;
+(setq regexp-keyword-list *text-mode-formats*)   
+(add-hook 'text-mode-hook 'my-color-text-mode)
+(defun my-color-text-mode ()
+  (make-local-variable 'regexp-keyword-list)       
+  (setq regexp-keyword-list *text-mode-formats*)   
+  )
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; バッファの代わりにポップアップ表示で辞書引き
+(defun lookup-current-word ()
+  (interactive)
+  (let ((msg (save-window-excursion
+               (lookup-e2j-dictionary-selection)
+               (prog2
+                   (set-buffer "*dictionary*")
+                   (buffer-substring (point-min) (point-max))
+                 (delete-buffer "*dictionary*")))))
+    (popup-string (string-trim (string #\LFD) msg) (point))))
+
+;(global-set-key '(#\C-c #\e) 'lookup-current-word)
+(global-set-key '(#\C-z) 'lookup-current-word)
+
+;;;;;;;;;;;;;;;;;;;
+(setq *popup-filer-guide-text*
+      (concat
+       "A:属性		B:ﾊﾞｲﾄｺﾝﾊﾟｲﾙ	C:ｺﾋﾟｰ		D:削除		E:解凍\n"
+       "F:検索		G:ﾌｧｲﾙ名検索	J:DIR移動	K:mkdir		L:ﾄﾞﾗｲﾌﾞ\n"
+       "M:移動		N:ﾌｧｲﾙ名	O:圧縮		P:DIR??		Q:終了\n"
+       "R:名前変更	S:DIR??		T:ｼｮｰﾄｶｯﾄ	U:DIRｻｲｽﾞ	V:ﾘｽﾄ\n"
+       "W:閲覧		X:実行		Y:ｼｮｰﾄｶｯﾄ	Z:ﾌﾟﾛﾊﾟﾃｨ\n"
+       "\n"
+       "*:load		.:ﾏｽｸ		/:ﾏｰｸ		<:先頭		>:末尾\n"
+       "@:別名ｺﾋﾟｰ	\:ﾙｰﾄ		=:比較		^:ｲｼﾞｪｸﾄ	]:送る\n"
+       "\n"
+       "C-h:上ﾃﾞｨﾚｸﾄﾘ	C-r:後isearch	C-s:前isearch	C-u:ﾃﾞｨﾚｸﾄﾘｻｲｽﾞ\n"
+       "C-1:ﾌｧｲﾙ広	C-2:ｻｲｽﾞ広	C-3:日時広	C-4:属性広\n"
+       "C-M-1:ﾌｧｲﾙ狭	C-M-2:ｻｲｽﾞ狭	C-M-3:日時狭	C-M-4:属性狭\n"
+       "\n"
+       "M-g:grep	M-r:gresreg	M-v:ﾘｰﾄﾞｵﾝﾘｰ\n"
+       "\n"
+       "F3:実行		F5:ﾏｰｸﾄｸﾞﾙ	F6:ｿｰﾄ		S-F10:ﾎﾟｯﾌﾟｱｯﾌﾟﾒﾆｭｰ\n"
+       "\n"
+       "TAB:移動	SPC:ﾏｰｸ\n"
+       "Home:ﾄｸﾞﾙ(ﾌｧｲﾙ)	S-Home:ｸﾘｱ	C-Home:ﾄｸﾞﾙ(含Dir)	S-C-Home:全ﾌｧｲﾙﾏｰｸ\n"
+       "End:ﾘﾛｰﾄﾞ\n"
+       "\n"
+       ))
+
+(defun explorer ()
+  (interactive)
+  (setq path (map-slash-to-backslash (filer-get-current-file)))
+  (setq dir (map-slash-to-backslash (directory-namestring path)))
+;  (message (concat "explorer " dir))
+  (copy-to-clipboard dir)
+  (call-process (concat "explorer " dir))
+)
+(define-key filer-keymap #\C-e 'explorer)
+(defun copy_path ()
+  (interactive)
+  (setq path (map-slash-to-backslash (filer-get-current-file)))
+  (setq dir (map-slash-to-backslash (directory-namestring path)))
+  (copy-to-clipboard dir)
+)
+(define-key filer-keymap #\C-c 'copy_path)
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+(defun kill-line-to-clipboard ()
+  "kill line to clipboard"
+    (interactive)
+      (setq kill-line-to-clipboard-start (point))
+        (end-of-line)
+          (if (eq kill-line-to-clipboard-start (point))
+              (delete-char)
+                  (progn
+                        (copy-region-as-kill kill-line-to-clipboard-start (point))
+                              (kill-region-to-clipboard kill-line-to-clipboard-start (point)))))
+
+(define-key *global-keymap* #\C-k 'kill-line-to-clipboard )
+
+;;; emacs like undo and redo (low-functioning version ^^;)
+
+(defvar *toggle-undo* nil)
+
+(defun emacs-like-undo ()
+
+  "undo test"
+
+  (interactive)
+
+  (if (eq *toggle-undo* 'nil)
+
+	  (setq *toggle-undo* 'undo)
+
+	(if (eq *toggle-undo* 'undo)
+
+		(if (eq *last-command* 'quit)
+
+			(progn (setq *toggle-undo* 'redo) (redo)) ; toggle by C-g
+
+		  (progn (setq *toggle-undo* 'undo) (undo)))
+
+	  (if (eq *last-command* 'quit) ; *toggle-undo* == 'redo
+
+		  (progn (setq *toggle-undo* 'undo) (undo))
+
+		(progn (setq *toggle-undo* 'redo) (redo))))))
+
+(global-set-key #\C-/ 'emacs-like-undo)
+
+;;;for english411->anki
+;;;http://hie.s64.xrea.com/xyzzy/note/edit.html#delete-hoge
+(defun delete-411 ()
+  (interactive)
+  (save-excursion
+    (goto-char (point-min))
+    (replace-regexp "^[ \t]*\\(.*?\\)[ \t]*$" "\\1" t)
+    (goto-char (point-min))
+    (replace-regexp "^[ \t]*\n" "" t)
+    ))
+(define-key *global-keymap* #\C-1 'delete-411 )
+
+;;;copy paste
+;;;http://d.hatena.ne.jp/negation/20090218/1234908800
+;;どっかからぱくってきた同期部分
+;;synclonize clipboad and kill-ring
+(defun copy-selection-region-to-clipboard ()
+  (interactive)
+  (setq is-selected nil)
+  (if (and *shodat-copy-mode*
+    (pre-selection-p))
+    (let ((type (get-selection-type)))
+      (selection-start-end (start end)
+      (copy-region-as-kill start end)
+      (copy-region-to-clipboard start end)
+      (setq is-selected t)
+      (start-selection type t end)))
+  (selection-start-end (start end)
+    (copy-region-as-kill start end)
+    (copy-region-to-clipboard start end)
+    (setq is-selected t)))
+  (if (eq is-selected nil)
+    (progn
+      (copy-region-as-kill (mark) (point))
+      (copy-region-to-clipboard (mark) (point))))
+t)
+
+(defun kill-selection-region-to-clipboard ()
+  (interactive "*")
+  (setq is-selected nil)
+  (selection-start-end (start end)
+    (copy-region-as-kill start end)
+    (kill-region-to-clipboard start end)
+    (setq is-selected t))
+  (if (eq is-selected nil)
+    (progn
+      (copy-region-as-kill (mark) (point))
+      (kill-region-to-clipboard (mark) (point))))
+t)
+
+(defun kill-line-to-clipboard ()
+  "kill line to clipboard"
+  (interactive)
+  (setq kill-line-to-clipboard-start (point))
+  (end-of-line)
+  (if (eq kill-line-to-clipboard-start (point))
+    (delete-char)
+    (progn
+      (copy-region-as-kill kill-line-to-clipboard-start (point))
+      (kill-region-to-clipboard kill-line-to-clipboard-start (point)))))
+
+(define-key *global-keymap* #\C-w 'kill-selection-region-to-clipboard )
+(define-key *global-keymap* #\M-w 'copy-selection-region-to-clipboard )
+(define-key *global-keymap* #\C-y 'paste-from-clipboard )
+(define-key *global-keymap* #\C-k 'kill-line-to-clipboard )
+
+;;;rennbann
+;;;site-lisp
+;;;http://qiita.com/ironsand/items/7a4fc0593ee84a7ed480
+;ndmacro
+(defconstant *ndmacro-key* #\C-t)
+(global-set-key *ndmacro-key* 'ndmacro-exec)
+(autoload 'ndmacro-exec "ndmacro" t)
+
+;;teikeibunn
+(defun print-brief ()
+  (interactive)
+  (insert (format nil "\n@00@\n" ) )
+)
+(define-key *global-keymap* #\C-2 'print-brief )
+;;teikeibunn
+(defun print-brief2 ()
+  (interactive)
+  (insert (format nil "\n@0@\n" ) )
+)
+(define-key *global-keymap* #\C-3 'print-brief2 )
+
+;;;
+;;macro
+;(define-key *global-keymap* #\C-F2 'start-kbd-macro )
+;(define-key *global-keymap* #\C-F3 'end-kbd-macro )
+;(define-key *global-keymap* #\C-F4 'call-last-kbd-macro )
+(define-key *global-keymap* #\F2 'start-kbd-macro )
+(define-key *global-keymap* #\F3 'end-kbd-macro )
+(define-key *global-keymap* #\F4 'call-last-kbd-macro )
+
+;;;;
+(setq make-backup-files nil)
+;;タブでバッファを切り替える
+(set-extended-key-translate-table exkey-C-tab #\F20)
+(global-set-key #\F20 'next-buffer)
+(set-extended-key-translate-table exkey-S-C-tab #\F21)
+(global-set-key #\F21 'previous-buffer)
