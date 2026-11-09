@@ -1,89 +1,262 @@
 ```
-             ┌──────────────┐
-             │  CDR.org     │
-             │ WBS / Owner  │
-             └──────┬───────┘
-                    │
-             org_to_jira.py
-                    ↓
-             ┌──────────────┐
-             │     JIRA     │
-             │ official DB  │
-             └──────┬───────┘
-                    │ CSV export
-                    ↓
-             ┌──────────────┐
-             │ jira.csv     │
-             └──────┬───────┘
-                    │
-       ┌────────────┴────────────┐
-       ↓                         ↓
- Lead/Priority/Dependency     OOO.csv
-       │                         │
-       └────────────┬────────────┘
-                    ↓
-              scheduler.py
-                    ↓
-           schedule_review.csv
-                    ↓
-              人間レビュー
-                    ↓ OK
-             jira_update.py
-                    ↓
-                  JIRA
-             Start / Due
-```
+#!/usr/bin/env python3
+"""Jira Description top-level [MS] -> date comparison CSV -> guarded update."""
+import argparse
+import csv
+import datetime as dt
+import os
+import re
+import sys
+from pathlib import Path
 
-```
-① create_from_org.py     ← 初期構築・タスク追加時だけ
-   CDR.org
-      ↓
-   Epic / Story / Sub-taskを新規作成
-      ↓
-   作ったJIRA Keyを記録
+import requests
 
-② schedule.py            ← 日常的に何度も実行
-   JIRA → タスク取得
-   OOO.csv
-   工数・実行順
-      ↓
-   schedule_review.csv
+FIELD_NAMES = ('Start date', 'Start date (WBS Gantt-Chart)', 'Due date', 'Finish date (WBS Gantt-Chart)')
+FIELDS = {}  # Resolved from Jira on each run; never assume customfield IDs.
 
-③ update_jira.py         ← レビュー後に実行
-   schedule_review.csv
-      ↓
-   Start / Due / Assignee等だけ更新
-```
-* gomi
-```
-「ゴミ箱Epic」はかなりアリ
-削除できないなら、
-Epic: 🗑 ARCHIVE / DO NOT USE
-   ├─ 間違えて作ったStory
-   ├─ 不要になったStory
-   └─ APIテストStory
-みたいなEpicを1個作って、不要StoryをそこへMoveする運用は実用的です。
-ただしSub-taskは直接Epic配下にはできないので、
-🗑 ARCHIVE Epic
-  └─ 🗑 Archived Tasks Story
-       ├─ 不要Sub-task
-       └─ 不要Sub-task
-、不要Issueは可能ならステータスを Cancelled / Won't Do / Closed 等にしておくと、「ゴミ箱にいるけど未完了」として集計に混ざる事故を防げます。
-そしてゴミ箱への移動は手動で十分だと思います。削除もアーカイブもPythonには実装しない。Pythonは基本的に「Create」と「Update」だけ。
-```
-* child child ...
-```
-* Propulsion CDR          → Epic
-** Feed System            → Story
-*** Valve Design          → Sub-task
-**** Valve sizing         → Task（WBS上の子）
-***** Analysis            → Task（さらに子）
-****** Review             → Task（さらに子）
-```
-* interface
-```
-PM：WBS Gantt（構造・全体日程）
-メンバー：Timeline（軽く状況確認）
-あなた：Org（WBS大量編集）＋Excel（優先順位・工数）
-正本：Jira
+START_FIELDS = {'Start date', 'Start date (WBS Gantt-Chart)'}
+MS_RE = re.compile(r'\[MS\]', re.I)
+DATE_RE = re.compile(r'(?<!\d)(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])(?!\d)')
+KEY_RE = re.compile(r'^[A-Z][A-Z0-9_]*-\d+$', re.I)
+
+
+def plain(node):
+    if isinstance(node, str):
+        return node
+    if isinstance(node, list):
+        return ''.join(plain(x) for x in node)
+    if not isinstance(node, dict):
+        return ''
+    if node.get('type') == 'hardBreak':
+        return '\n'
+    return (node.get('text') or '') + plain(node.get('content', []))
+
+
+def description_lines(description):
+    """Extract text lines from Jira ADF while preserving leading whitespace."""
+    if isinstance(description, str):
+        return description.splitlines()
+    if not isinstance(description, dict):
+        return []
+    lines = []
+    def walk(node, depth=0):
+        if isinstance(node, list):
+            for child in node:
+                walk(child, depth)
+            return
+        if not isinstance(node, dict):
+            return
+        typ = node.get('type')
+        if typ in ('paragraph', 'heading', 'codeBlock'):
+            value = plain(node)
+            lines.extend(('    ' * depth) + line for line in value.splitlines())
+        elif typ == 'listItem':
+            walk(node.get('content', []), depth + 1)
+        else:
+            walk(node.get('content', []), depth)
+    walk(description.get('content', []))
+    return lines
+
+
+def parse_ms(description):
+    """Use the first/last dated non-indented entries inside a [MS]...[/MS] block."""
+    found = []
+    inside = False
+    for line in description_lines(description):
+        stripped = line.strip()
+        if stripped.upper() == '[MS]':
+            inside = True
+            continue
+        if stripped.upper() == '[/MS]':
+            inside = False
+            continue
+        if not inside or not stripped or line[0].isspace():
+            continue
+        # e.g. PO|2026-05-01|done (indented subMS is excluded)
+        parts = stripped.split('|')
+        if len(parts) < 2 or not parts[0].strip():
+            continue
+        date_text = parts[1].strip()
+        try:
+            date = dt.date.fromisoformat(date_text).isoformat()
+        except ValueError:
+            continue
+        found.append(date)
+    if not found:
+        raise ValueError('[MS]ブロック内にインデントなしの NAME|YYYY-MM-DD|STATUS がありません')
+    return found[0], found[-1], len(found)
+
+
+def normalize_date(value):
+    if not value:
+        return ''
+    if isinstance(value, str):
+        return value[:10]
+    raise ValueError(f'予期しない日付フィールド値: {value!r}')
+
+
+def read_csv(path):
+    with path.open('r', encoding='utf-8-sig', newline='') as f:
+        reader = csv.DictReader(f)
+        if not reader.fieldnames:
+            raise ValueError('CSVにヘッダーがありません')
+        return reader.fieldnames, list(reader)
+
+
+def write_csv(path, headers, rows):
+    with path.open('w', encoding='utf-8-sig', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=headers, extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def jira_session():
+    base = os.environ['JIRA_URL'].rstrip('/')
+    email = os.environ['JIRA_EMAIL']
+    token = os.environ['JIRA_TOKEN']
+    s = requests.Session()
+    s.auth = (email, token)
+    s.headers.update({'Accept': 'application/json', 'Content-Type': 'application/json'})
+    return base, s
+
+
+def resolve_fields(base, s):
+    r = s.get(f'{base}/rest/api/3/field', timeout=30)
+    r.raise_for_status()
+    all_fields = r.json()
+    result = {}
+    for name in FIELD_NAMES:
+        matches = [f for f in all_fields if f.get('name') == name]
+        if name == 'Due date':
+            matches = [f for f in matches if f.get('id') == 'duedate']
+        if len(matches) != 1:
+            raise ValueError(f'Field {name!r}: expected exactly one match, found {len(matches)}. '
+                             'Check Jira field names and duplicate custom fields.')
+        result[name] = matches[0]['id']
+    FIELDS.clear()
+    FIELDS.update(result)
+    print('Jira field mapping (verified via API):')
+    for name, fid in FIELDS.items():
+        print(f'  {name}: {fid}')
+
+
+def check_editable(base, s, key, field_ids):
+    r = s.get(f'{base}/rest/api/3/issue/{key}/editmeta', timeout=30)
+    r.raise_for_status()
+    editable = r.json().get('fields', {})
+    missing = [fid for fid in field_ids if fid not in editable]
+    if missing:
+        raise ValueError(f'Fields not editable for {key}: {missing}')
+
+
+def get_issue(base, s, key):
+    fields = ['description', *FIELDS.values()]
+    r = s.get(f'{base}/rest/api/3/issue/{key}', params={'fields': ','.join(fields)}, timeout=30)
+    r.raise_for_status()
+    return r.json()['fields']
+
+
+def prepare(args):
+    headers, rows = read_csv(args.input)
+    key_col = next((h for h in headers if h.strip().lower() in ('key', 'issuekey', 'issue key', 'issue_key')), None)
+    if not key_col:
+        raise ValueError('Key列が必要です（Key / IssueKey / Issue Key）')
+    base, s = jira_session()
+    resolve_fields(base, s)
+    enriched, changes, seen = [], [], set()
+    extra = ['First MS', 'Last MS', 'MS Count', *FIELDS.keys(), 'Fetch Status']
+    for idx, row in enumerate(rows, 2):
+        key = (row.get(key_col) or '').strip().upper()
+        out = dict(row)
+        out.update({h: '' for h in extra})
+        if not key:
+            out['Fetch Status'] = 'SKIP: empty key'
+        elif not KEY_RE.fullmatch(key):
+            out['Fetch Status'] = 'ERROR: invalid issue key'
+        elif key in seen:
+            out['Fetch Status'] = 'SKIP: duplicate key'
+        else:
+            seen.add(key)
+            try:
+                data = get_issue(base, s, key)
+                for label, fid in FIELDS.items():
+                    out[label] = normalize_date(data.get(fid))
+                first, last, count = parse_ms(data.get('description'))
+                out.update({'First MS': first, 'Last MS': last, 'MS Count': count, 'Fetch Status': 'OK'})
+                for label in FIELDS:
+                    was = out[label]
+                    is_value = first if label in START_FIELDS else last
+                    if was != is_value:
+                        changes.append({'Key': key, 'Field': label, 'Field ID': FIELDS[label],
+                                        'Was': was, 'Is': is_value})
+                print(f'{key}: MS {first} -> {last}; changes={sum(c["Key"] == key for c in changes)}')
+            except (requests.RequestException, ValueError) as exc:
+                out['Fetch Status'] = f'ERROR: {str(exc)[:250]}'
+                print(f'{key}: {out["Fetch Status"]}', file=sys.stderr)
+        enriched.append(out)
+    write_csv(args.enriched, list(dict.fromkeys(headers + extra)), enriched)
+    write_csv(args.changes, ['Key', 'Field', 'Field ID', 'Was', 'Is'], changes)
+    print(f'\nSaved: {args.enriched} ({len(enriched)} rows)')
+    print(f'Saved: {args.changes} ({len(changes)} changed fields)')
+    print('Jiraは更新していません。')
+
+
+def execute(args):
+    _, rows = read_csv(args.changes)
+    if not rows:
+        print('変更なし。')
+        return
+    grouped = {}
+    for row in rows:
+        key, label, fid = row['Key'].strip(), row['Field'].strip(), row['Field ID'].strip()
+        if label not in FIELDS or FIELDS[label] != fid or not KEY_RE.fullmatch(key):
+            raise ValueError(f'変更CSVに不正なフィールド/Key: {row}')
+        was, new = row['Was'].strip(), row['Is'].strip()
+        if was:
+            dt.date.fromisoformat(was)
+        dt.date.fromisoformat(new)
+        if fid in grouped.setdefault(key, {}):
+            raise ValueError(f'重複変更: {key}/{label}')
+        grouped[key][fid] = (was, new)
+    base, s = jira_session()
+    resolve_fields(base, s)
+    failures = 0
+    for key, changes in grouped.items():
+        try:
+            current = get_issue(base, s, key)
+            stale = [(fid, was, normalize_date(current.get(fid)))
+                     for fid, (was, _) in changes.items()
+                     if normalize_date(current.get(fid)) != was]
+            if stale:
+                print(f'SKIP {key}: WasとJira現在値が一致しません: {stale}', file=sys.stderr)
+                failures += 1
+                continue
+            check_editable(base, s, key, changes.keys())
+            payload = {'fields': {fid: new for fid, (_, new) in changes.items()}}
+            r = s.put(f'{base}/rest/api/3/issue/{key}', json=payload, timeout=30)
+            r.raise_for_status()
+            print(f'UPDATED {key}: {len(changes)} fields')
+        except (requests.RequestException, ValueError) as exc:
+            failures += 1
+            print(f'FAILED {key}: {exc}', file=sys.stderr)
+    if failures:
+        sys.exit(f'{failures} issue(s) skipped/failed. Other issues may have been updated.')
+
+
+def main():
+    p = argparse.ArgumentParser(description='Jira [MS] dates dry-run and guarded update')
+    p.add_argument('--input', type=Path, default=Path('CheckList.csv'))
+    p.add_argument('--enriched', type=Path, default=Path('CheckList_with_dates.csv'))
+    p.add_argument('--changes', type=Path, default=Path('Jira_Date_Changes.csv'))
+    p.add_argument('--execute', action='store_true', help='Apply the already reviewed changes CSV; no fresh CSV generation')
+    args = p.parse_args()
+    if args.execute:
+        execute(args)
+    else:
+        prepare(args)
+
+
+if __name__ == '__main__':
+    main()
+
 ```
