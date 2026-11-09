@@ -161,7 +161,7 @@ def check_editable(base, s, key, field_ids):
 
 
 def get_issue(base, s, key):
-    fields = ['description', *FIELDS.values()]
+    fields = ['description', 'summary', *FIELDS.values()]
     r = s.get(f'{base}/rest/api/3/issue/{key}', params={'fields': ','.join(fields)}, timeout=30)
     r.raise_for_status()
     return r.json()['fields']
@@ -176,10 +176,12 @@ def prepare(args):
     resolve_fields(base, s)
     enriched, changes, seen = [], [], set()
     extra = ['First MS', 'Last MS', 'MS Count', *FIELDS.keys(), 'Fetch Status']
+    output_headers = [h for h in dict.fromkeys(headers + extra) if h.strip().lower() != 'summary'] + ['Summary']
     for idx, row in enumerate(rows, 2):
         key = (row.get(key_col) or '').strip().upper()
         out = dict(row)
         out.update({h: '' for h in extra})
+        out['Summary'] = ''
         if not key:
             out['Fetch Status'] = 'SKIP: empty key'
         elif not KEY_RE.fullmatch(key):
@@ -190,6 +192,7 @@ def prepare(args):
             seen.add(key)
             try:
                 data = get_issue(base, s, key)
+                out['Summary'] = data.get('summary') or ''
                 for label, fid in FIELDS.items():
                     out[label] = normalize_date(data.get(fid))
                 first, last, count = parse_ms(data.get('description'))
@@ -201,14 +204,14 @@ def prepare(args):
                         continue  # Keep starts on/before First MS; move later starts back to First MS.
                     if was != is_value:
                         changes.append({'Key': key, 'Field': label, 'Field ID': FIELDS[label],
-                                        'Was': was, 'Is': is_value})
+                                        'Was': was, 'Is': is_value, 'Summary': out['Summary']})
                 print(f'{key}: MS {first} -> {last}; changes={sum(c["Key"] == key for c in changes)}')
             except (requests.RequestException, ValueError) as exc:
                 out['Fetch Status'] = f'ERROR: {str(exc)[:250]}'
                 print(f'{key}: {out["Fetch Status"]}', file=sys.stderr)
         enriched.append(out)
-    write_csv(args.enriched, list(dict.fromkeys(headers + extra)), enriched)
-    write_csv(args.changes, ['Key', 'Field', 'Field ID', 'Was', 'Is'], changes)
+    write_csv(args.enriched, output_headers, enriched)
+    write_csv(args.changes, ['Key', 'Field', 'Field ID', 'Was', 'Is', 'Summary'], changes)
     print(f'\nSaved: {args.enriched} ({len(enriched)} rows)')
     print(f'Saved: {args.changes} ({len(changes)} changed fields)')
     print('Jiraは更新していません。')
