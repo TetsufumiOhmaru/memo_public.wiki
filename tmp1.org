@@ -1,9 +1,35 @@
 ```
-  df = pd.read_csv(path, index_col=None)
-  print(df.columns.values)
-  for row in df.itertuples():
-      i = row.Index
-      print(row.hoge)
-      df.loc[i, ["x", "y"]]=[777, 888]
-      #new#df.loc[i, "z"]=999
+             ┌──────────────┐
+             │  CDR.org     │
+             │ WBS / Owner  │
+             └──────┬───────┘
+                    │
+             org_to_jira.py
+                    ↓
+             ┌──────────────┐
+             │     JIRA     │
+             │ official DB  │
+             └──────┬───────┘
+                    │ CSV export
+                    ↓
+             ┌──────────────┐
+             │ jira.csv     │
+             └──────┬───────┘
+                    │
+       ┌────────────┴────────────┐
+       ↓                         ↓
+ Lead/Priority/Dependency     OOO.csv
+       │                         │
+       └────────────┬────────────┘
+                    ↓
+              scheduler.py
+                    ↓
+           schedule_review.csv
+                    ↓
+              人間レビュー
+                    ↓ OK
+             jira_update.py
+                    ↓
+                  JIRA
+             Start / Due
 ```
