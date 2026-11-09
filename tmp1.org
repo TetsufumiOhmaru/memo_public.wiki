@@ -1,1 +1,2528 @@
-https://vector.co.jp/soft/winnt/util/se527649.html
+```
+import calendar
+import json
+import re
+import sys
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+
+CSV_FILE = "Jira.csv"
+OUT_FILE = "jira_timeline.html"
+JIRA_BASE_URL = "https://iiiiii-jira.atlassian.net"
+
+AIT_NEED_DATES_CSV = "AIT/AIT_need_dates.csv"
+AIT_MS_NAME = "AIT"
+EXTERNAL_MS_PREFIX = "◆"
+
+LINKS_CSV = "Links.csv"
+
+DEFAULT_SETTINGS = {
+    "topFilter": "",
+    "includeFilter": "",
+    "excludeFilter": "",
+    "epicFilter": "",
+    "storyFilter": "",
+    "subtaskFilter": "",
+    "msOnly": False,
+    "msSub": False,
+    "scaleMode": "month",
+    "viewMode": "both",
+    "issueSortMode": "date",
+    "expanded": "all",
+    "expandedIds": [],
+    "columnFilterModel": {},
+    "sortModel": [],
+    "visibleColumns": {
+        "taskSize": True,
+        "nextMilestone": True,
+        "day2nms": True,
+        "status": True,
+        "assignee": True,
+        "start": True,
+        "end": True,
+        "labels": False,
+        "priority": False,
+    },
+}
+
+if len(sys.argv) >= 2:
+    settings_path = Path(sys.argv[1])
+    if settings_path.exists():
+        with settings_path.open("r", encoding="utf-8") as f:
+            DEFAULT_SETTINGS.update(json.load(f))
+
+
+def pick_col(df, candidates, default_name):
+    for c in candidates:
+        if c in df.columns:
+            return c
+    df[default_name] = ""
+    return default_name
+
+
+def merge_duplicate_columns(df, base_name):
+    cols = [c for c in df.columns if c == base_name or c.startswith(base_name + ".")]
+    if not cols:
+        df[base_name] = ""
+        return base_name
+
+    merged = base_name + "_merged"
+    df[merged] = (
+        df[cols]
+        .fillna("")
+        .astype(str)
+        .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
+    )
+    return merged
+
+
+def clamp_ymd(year, month, day):
+    month = max(1, min(12, int(month)))
+    last_day = calendar.monthrange(int(year), month)[1]
+    day = max(1, min(last_day, int(day)))
+    return f"{int(year):04d}-{month:02d}-{day:02d}"
+
+
+def normalize_date(x):
+    s = str(x).strip()
+    if not s or s.lower() == "nan":
+        return ""
+
+    m = re.match(r"^\d-(\d{2})-(\d{2})-(\d{2})$", s)
+    if m:
+        yy, mm, dd = m.groups()
+        return clamp_ymd(2000 + int(yy), int(mm), int(dd))
+
+    m = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$", s)
+    if m:
+        yyyy, mm, dd = m.groups()
+        return clamp_ymd(int(yyyy), int(mm), int(dd))
+
+    formats = [
+        "%Y-%m-%d",
+        "%d/%b/%y",
+        "%d/%b/%Y",
+        "%d-%b-%y",
+        "%d-%b-%Y",
+        "%m/%d/%Y",
+        "%Y/%m/%d",
+        "%y-%m-%d",
+    ]
+
+    for fmt in formats:
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+
+    dt = pd.to_datetime(s, errors="coerce")
+    if pd.isna(dt):
+        return ""
+    return dt.strftime("%Y-%m-%d")
+
+
+def extract_issue_keys(text):
+    return re.findall(r"\b[A-Z][A-Z0-9_]+-\d+\b", str(text or ""))
+
+
+def make_external_ms_name(name):
+    s = str(name or "").strip() or "MS"
+    if s.startswith(EXTERNAL_MS_PREFIX):
+        return s
+    return EXTERNAL_MS_PREFIX + s
+
+
+def parse_ms_block(description):
+    text = str(description or "")
+    m = re.search(r"\[MS\](.*?)\[/MS\]", text, flags=re.S | re.I)
+    if not m:
+        return {
+            "hasMsBlock": False,
+            "taskSize": "",
+            "milestones": [],
+            "subMilestones": [],
+        }
+
+    block = m.group(1)
+    task_size = ""
+    milestones = []
+    sub_milestones = []
+    current_main = None
+
+    for raw_line in block.splitlines():
+        if not raw_line.strip():
+            continue
+
+        is_sub = raw_line.startswith("    ")
+        line = raw_line.strip()
+
+        size_match = re.match(r"^SIZE\s*=\s*(.+)$", line, flags=re.I)
+        if size_match:
+            task_size = size_match.group(1).strip()
+            continue
+
+        if "|" not in line:
+            continue
+
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 2:
+            continue
+
+        name = parts[0]
+        ms_date = normalize_date(parts[1])
+        status = parts[2] if len(parts) >= 3 else "open"
+
+        if not name or not ms_date:
+            continue
+
+        ms_obj = {
+            "name": name,
+            "date": ms_date,
+            "status": status.lower(),
+            "sub": [],
+        }
+
+        if is_sub:
+            sub_milestones.append(ms_obj)
+            if current_main is not None:
+                current_main["sub"].append(ms_obj)
+        else:
+            milestones.append(ms_obj)
+            current_main = ms_obj
+
+    return {
+        "hasMsBlock": True,
+        "taskSize": task_size,
+        "milestones": milestones,
+        "subMilestones": sub_milestones,
+    }
+
+
+def load_ait_need_date_ms(path):
+    p = Path(path)
+    if not p.exists():
+        return {}
+
+    df_ait = pd.read_csv(p, encoding="utf-8-sig").fillna("")
+
+    required = {"MS_issue_key", "ait_need_date"}
+    if not required.issubset(set(df_ait.columns)):
+        print(f"warning: {path} must have columns: MS_issue_key, ait_need_date")
+        return {}
+
+    result = {}
+
+    for _, r in df_ait.iterrows():
+        key = str(r["MS_issue_key"]).strip()
+        date = normalize_date(r["ait_need_date"])
+
+        if not key or not date:
+            continue
+
+        ms_obj = {
+            "name": make_external_ms_name(AIT_MS_NAME),
+            "date": date,
+            "status": "open",
+            "sub": [],
+        }
+
+        result.setdefault(key, [])
+        if ms_obj not in result[key]:
+            result[key].append(ms_obj)
+
+    return result
+
+
+def load_external_links(path):
+    p = Path(path)
+    if not p.exists():
+        return [], {}
+
+    df_links = pd.read_csv(p, encoding="utf-8-sig").fillna("")
+    if df_links.shape[1] < 2:
+        return [], {}
+
+    key_col = df_links.columns[0]
+    link_columns = [str(c).strip() for c in df_links.columns[1:] if str(c).strip()]
+    links_by_key = {}
+
+    for _, r in df_links.iterrows():
+        key = str(r[key_col]).strip()
+        if not key:
+            continue
+
+        links_by_key.setdefault(key, {})
+
+        for col in link_columns:
+            val = str(r[col]).strip()
+            if val and val.lower() != "nan":
+                links_by_key[key][col] = val
+
+    return link_columns, links_by_key
+
+
+def compute_next_milestone(milestones):
+    open_ms = [
+        ms
+        for ms in milestones
+        if ms.get("status", "").lower() != "done"
+        and ms.get("date")
+        and not str(ms.get("name", "")).startswith(EXTERNAL_MS_PREFIX)
+    ]
+    if not open_ms:
+        return "", ""
+    open_ms.sort(key=lambda x: x["date"])
+    return open_ms[0]["name"], open_ms[0]["date"]
+
+
+csv_path = Path(CSV_FILE)
+csv_mtime = datetime.fromtimestamp(csv_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+
+df = pd.read_csv(CSV_FILE, encoding="utf-8-sig").fillna("")
+
+link_columns, links_by_key = load_external_links(LINKS_CSV)
+
+for link_col in link_columns:
+    DEFAULT_SETTINGS["visibleColumns"].setdefault(f"link::{link_col}", True)
+
+col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
+col_issue_type = pick_col(df, ["Issue Type", "Issue type", "Type"], "Issue Type")
+col_summary = pick_col(df, ["Summary"], "Summary")
+col_parent = pick_col(df, ["Parent key", "Parent", "Parent Key"], "Parent key")
+col_status = pick_col(df, ["Status"], "Status")
+col_assignee = pick_col(df, ["Assignee"], "Assignee")
+
+col_start_normal = pick_col(
+    df,
+    ["Custom field (Start date)", "Start date", "Start Date"],
+    "Custom field (Start date)",
+)
+col_end_normal = pick_col(
+    df,
+    ["Due date", "Due Date", "Custom field (Due date)", "End date"],
+    "Due date",
+)
+
+col_start_wbs = pick_col(
+    df,
+    ["Custom field (Start date (WBS Gantt-Chart))"],
+    "Custom field (Start date (WBS Gantt-Chart))",
+)
+col_finish_wbs = pick_col(
+    df,
+    ["Custom field (Finish date (WBS Gantt-Chart))"],
+    "Custom field (Finish date (WBS Gantt-Chart))",
+)
+
+col_labels = merge_duplicate_columns(df, "Labels")
+col_priority = pick_col(df, ["Priority"], "Priority")
+col_description = pick_col(df, ["Description"], "Description")
+
+col_wbs_inward = merge_duplicate_columns(df, "Inward issue link (Hierarchy link (WBSGantt))")
+col_wbs_outward = merge_duplicate_columns(df, "Outward issue link (Hierarchy link (WBSGantt))")
+
+all_keys = set(str(x).strip() for x in df[col_issue_key].tolist() if str(x).strip())
+
+wbs_parent_map = {}
+
+for _, r in df.iterrows():
+    key = str(r[col_issue_key]).strip()
+    if not key:
+        continue
+
+    outward_keys = extract_issue_keys(r[col_wbs_outward])
+    for child_key in outward_keys:
+        if child_key in all_keys and child_key != key and child_key not in wbs_parent_map:
+            wbs_parent_map[child_key] = key
+
+    inward_keys = extract_issue_keys(r[col_wbs_inward])
+    for parent_key in inward_keys:
+        if parent_key in all_keys and parent_key != key and key not in wbs_parent_map:
+            wbs_parent_map[key] = parent_key
+
+
+ait_need_ms_by_key = load_ait_need_date_ms(AIT_NEED_DATES_CSV)
+
+items = {}
+
+for _, r in df.iterrows():
+    key = str(r[col_issue_key]).strip()
+    if not key:
+        continue
+
+    description = str(r[col_description])
+    ms_info = parse_ms_block(description)
+
+    if key in ait_need_ms_by_key:
+        existing = {
+            (ms.get("name"), ms.get("date"))
+            for ms in ms_info["milestones"]
+        }
+
+        for ait_ms in ait_need_ms_by_key[key]:
+            sig = (ait_ms.get("name"), ait_ms.get("date"))
+            if sig not in existing:
+                ms_info["milestones"].append(ait_ms)
+                existing.add(sig)
+
+    next_ms_name, next_ms_date = compute_next_milestone(ms_info["milestones"])
+
+    ms_dates = [ms["date"] for ms in ms_info["milestones"] if ms.get("date")]
+    sub_dates = [ms["date"] for ms in ms_info["subMilestones"] if ms.get("date")]
+    all_ms_dates = ms_dates + sub_dates
+
+    ms_start = min(all_ms_dates) if all_ms_dates else ""
+    ms_end = max(all_ms_dates) if all_ms_dates else ""
+
+    start = normalize_date(r[col_start_normal]) or normalize_date(r[col_start_wbs])
+    end = normalize_date(r[col_end_normal]) or normalize_date(r[col_finish_wbs])
+
+    parent_key = str(r[col_parent]).strip()
+    if not parent_key:
+        parent_key = wbs_parent_map.get(key, "")
+
+    items[key] = {
+        "id": key,
+        "url": f"{JIRA_BASE_URL}/browse/{key}",
+        "type": str(r[col_issue_type]).strip(),
+        "summary": str(r[col_summary]).strip(),
+        "parent": parent_key,
+        "status": str(r[col_status]).strip(),
+        "assignee": str(r[col_assignee]).strip(),
+        "start": start,
+        "end": end,
+        "msStart": ms_start,
+        "msEnd": ms_end,
+        "labels": str(r[col_labels]).strip(),
+        "priority": str(r[col_priority]).strip(),
+        "description": description,
+        "hasMsBlock": ms_info["hasMsBlock"] or key in ait_need_ms_by_key,
+        "taskSize": ms_info["taskSize"],
+        "milestones": ms_info["milestones"],
+        "subMilestones": ms_info["subMilestones"],
+        "nextMilestone": next_ms_name,
+        "nextMilestoneDate": next_ms_date,
+        "day2nms": "",
+        "externalLinks": links_by_key.get(key, {}),
+    }
+
+children = {k: [] for k in items}
+roots = []
+
+for key, item in items.items():
+    parent = item["parent"]
+    if parent and parent in items and parent != key:
+        children[parent].append(key)
+    else:
+        roots.append(key)
+
+type_order = {"Epic": 0, "Story": 1, "Task": 2, "Sub-task": 3, "Subtask": 3}
+
+
+def base_sort_key(k):
+    x = items[k]
+    return (
+        type_order.get(x["type"], 9),
+        x["start"] or x["msStart"] or "9999-99-99",
+        x["id"],
+    )
+
+
+for k in children:
+    children[k].sort(key=base_sort_key)
+
+roots.sort(key=base_sort_key)
+
+
+def min_date(a, b):
+    vals = [x for x in [a, b] if x]
+    return min(vals) if vals else ""
+
+
+def max_date(a, b):
+    vals = [x for x in [a, b] if x]
+    return max(vals) if vals else ""
+
+
+def compute_rollup_dates(key):
+    item = items[key]
+    s = item["start"] or item["msStart"]
+    e = item["end"] or item["msEnd"]
+
+    for child in children[key]:
+        cs, ce = compute_rollup_dates(child)
+        s = min_date(s, cs)
+        e = max_date(e, ce)
+
+    item["rollupStart"] = s
+    item["rollupEnd"] = e
+    item["isRollupOnly"] = (not item["start"] or not item["end"]) and bool(s and e)
+    return s, e
+
+
+for r in roots:
+    compute_rollup_dates(r)
+
+
+def build_flat_rows():
+    rows = []
+
+    def walk(key, level, epic_summary="", story_summary="", subtask_summary=""):
+        item = items[key].copy()
+        t = item["type"]
+
+        if t == "Epic":
+            epic_summary = item["summary"]
+            story_summary = ""
+            subtask_summary = ""
+        elif t == "Story":
+            story_summary = item["summary"]
+            subtask_summary = ""
+        elif t in ["Sub-task", "Subtask"]:
+            subtask_summary = item["summary"]
+
+        item["level"] = level
+        item["hasChildren"] = len(children[key]) > 0
+        item["epicSummary"] = epic_summary
+        item["storySummary"] = story_summary
+        item["subtaskSummary"] = subtask_summary
+
+        rows.append(item)
+
+        for child in children[key]:
+            walk(child, level + 1, epic_summary, story_summary, subtask_summary)
+
+    for r in roots:
+        walk(r, 0)
+
+    return rows
+
+
+row_data = build_flat_rows()
+
+html = r"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Jira Timeline Viewer</title>
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community/styles/ag-grid.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community/styles/ag-theme-quartz.css">
+<script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
+
+<style>
+:root {
+    --row-height: 30px;
+    --header-height: 46px;
+    --gantt-label-width: 230px;
+}
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    font-size: 12px;
+}
+
+#toolbar {
+    height: 58px;
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    padding: 5px 7px;
+    border-bottom: 1px solid #ccc;
+    flex-wrap: wrap;
+    box-sizing: border-box;
+}
+
+#main {
+    display: flex;
+    height: calc(100vh - 58px);
+}
+
+#grid {
+    width: 48%;
+    height: 100%;
+}
+
+#gantt_area {
+    width: 52%;
+    height: 100%;
+    overflow: auto;
+    border-left: 1px solid #ccc;
+    position: relative;
+    box-sizing: border-box;
+}
+
+#gantt {
+    position: relative;
+    min-width: 520px;
+}
+
+input {
+    padding: 3px 5px;
+    width: 92px;
+    font-size: 11px;
+}
+
+.filter-wide {
+    width: 135px;
+}
+
+button, select {
+    padding: 3px 6px;
+    font-size: 11px;
+}
+
+.ag-theme-quartz {
+    --ag-header-height: var(--header-height);
+    --ag-row-height: var(--row-height);
+    --ag-font-size: 12px;
+}
+
+.ag-theme-quartz .ag-cell {
+    border-right: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.ag-theme-quartz .ag-header-cell {
+    border-right: 1px solid rgba(0, 0, 0, 0.10);
+}
+
+.issue-cell {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    height: 100%;
+    line-height: 1.2;
+}
+
+.issue-key {
+    color: #0052cc;
+    font-size: 11px;
+    min-width: 62px;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.issue-key:hover,
+.summary-link:hover,
+.external-link:hover {
+    text-decoration: underline;
+}
+
+.summary-link {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    color: #172b4d;
+}
+
+.external-link {
+    color: #0052cc;
+    text-decoration: none;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.badge {
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: #eee;
+    line-height: 14px;
+}
+
+.badge-epic {
+    background: #d8c7ff;
+}
+
+.badge-story {
+    background: #cce5ff;
+}
+
+.badge-sub {
+    background: #e2f0d9;
+}
+
+.toggle {
+    cursor: pointer;
+    width: 13px;
+    display: inline-block;
+    color: #444;
+}
+
+.toggle-empty {
+    width: 13px;
+    display: inline-block;
+}
+
+.dim-row {
+    opacity: 0.38;
+}
+
+.selected-grid-row {
+    background: #fff3bf !important;
+}
+
+.day2nms-overdue {
+    color: #de350b;
+    font-weight: 700;
+}
+
+.day2nms-soon {
+    background: #fff3bf;
+    color: #7a5d00;
+    font-weight: 700;
+}
+
+.timeline-header {
+    position: sticky;
+    top: 0;
+    height: var(--header-height);
+    background: #f7f8fa;
+    border-bottom: 1px solid #ccc;
+    z-index: 10;
+    box-sizing: border-box;
+}
+
+.gantt-fixed-header {
+    position: sticky;
+    left: 0;
+    top: 0;
+    width: var(--gantt-label-width);
+    height: var(--header-height);
+    background: #f7f8fa;
+    border-right: 1px solid #d0d4dc;
+    box-sizing: border-box;
+    z-index: 30;
+    font-size: 10px;
+    color: #555;
+    padding: 5px 6px;
+}
+
+.time-label {
+    position: absolute;
+    top: 4px;
+    font-size: 10px;
+    color: #333;
+    border-left: 1px solid #ccc;
+    padding-left: 3px;
+    height: 42px;
+    box-sizing: border-box;
+    line-height: 13px;
+    white-space: pre-line;
+}
+
+.month-minor-line {
+    position: absolute;
+    top: var(--header-height);
+    bottom: 0;
+    width: 1px;
+    background: rgba(0,0,0,0.10);
+    z-index: 0;
+}
+
+.timeline-row {
+    position: absolute;
+    border-bottom: 1px solid #eee;
+    box-sizing: border-box;
+}
+
+.timeline-row.dim {
+    opacity: 0.38;
+}
+
+.timeline-row.selected-timeline-row {
+    background: #fff3bf;
+}
+
+.gantt-row-label {
+    position: sticky;
+    left: 0;
+    z-index: 20;
+    width: var(--gantt-label-width);
+    background: rgba(255, 255, 255, 0.94);
+    border-right: 1px solid #d0d4dc;
+    box-sizing: border-box;
+    padding: 3px 5px;
+    font-size: 10px;
+    line-height: 12px;
+    overflow: hidden;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.timeline-row.dim .gantt-row-label {
+    background: rgba(255, 255, 255, 0.80);
+}
+
+.timeline-row.selected-timeline-row .gantt-row-label {
+    background: #fff3bf;
+}
+
+.gantt-row-label-key {
+    font-weight: 700;
+    color: #0052cc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gantt-row-label-summary {
+    color: #222;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.timeline-bar {
+    position: absolute;
+    top: 4px;
+    height: 22px;
+    border-radius: 4px;
+    background: #4c78a8;
+    color: white;
+    font-size: 10px;
+    line-height: 11px;
+    padding: 1px 4px;
+    overflow: hidden;
+    white-space: nowrap;
+    cursor: pointer;
+    box-sizing: border-box;
+    z-index: 3;
+}
+
+.timeline-bar-text {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.timeline-bar-subtext {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.95;
+    font-size: 9px;
+}
+
+.timeline-bar.rollup {
+    top: 4px;
+    height: 22px;
+    opacity: 0.55;
+    border: 1px dashed #172b4d;
+    background: #97a0af;
+    color: white;
+}
+
+.timeline-bar.ms-range {
+    top: 8px;
+    height: 14px;
+    opacity: 0.25;
+    border: 1px dashed #42526e;
+    background: #c1c7d0;
+    color: transparent;
+    z-index: 1;
+}
+
+.timeline-bar.selected-bar {
+    outline: 3px solid #ffab00;
+}
+
+.timeline-bar.epic {
+    background: #7e57c2;
+}
+
+.timeline-bar.story {
+    background: #2f80ed;
+}
+
+.timeline-bar.sub {
+    background: #43a047;
+}
+
+.timeline-bar.blocked {
+    background: #d35400;
+}
+
+.today-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: red;
+    z-index: 4;
+}
+
+.weekend {
+    position: absolute;
+    top: var(--header-height);
+    bottom: 0;
+    background: rgba(0,0,0,0.035);
+}
+
+.milestone {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    transform: rotate(45deg);
+    z-index: 8;
+    cursor: pointer;
+    box-sizing: border-box;
+    border: 2px solid #333;
+}
+
+.milestone.done {
+    background: #36b37e;
+}
+
+.milestone.open {
+    background: #ffab00;
+}
+
+.milestone-label {
+    position: absolute;
+    font-size: 10px;
+    color: #111;
+    white-space: nowrap;
+    background: rgba(255,255,255,0.92);
+    padding: 1px 3px;
+    border-radius: 3px;
+    z-index: 9;
+    pointer-events: none;
+    transform: translateX(-50%);
+    text-align: center;
+}
+
+.milestone-label.top {
+    top: 0px;
+}
+
+.milestone-label.bottom {
+    top: 16px;
+}
+
+.sub-milestone {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    z-index: 8;
+    cursor: pointer;
+    box-sizing: border-box;
+    border: 1px solid #333;
+}
+
+.sub-milestone.done {
+    background: #36b37e;
+}
+
+.sub-milestone.open {
+    background: #ffab00;
+}
+
+.sub-milestone-label {
+    position: absolute;
+    font-size: 9px;
+    color: #333;
+    white-space: nowrap;
+    background: rgba(255,255,255,0.88);
+    padding: 0 2px;
+    border-radius: 2px;
+    z-index: 9;
+    transform: translateX(5px);
+    pointer-events: none;
+}
+
+.toolbar-label {
+    font-size: 10px;
+    color: #555;
+    margin-left: 1px;
+}
+
+.ms-only-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 10px;
+    color: #555;
+    margin-left: 2px;
+}
+
+.ms-only-label input {
+    width: auto;
+    margin: 0;
+}
+
+.csv-date {
+    margin-left: auto;
+    font-size: 10px;
+    color: #888;
+    white-space: nowrap;
+}
+
+#saveStatus {
+    color: #555;
+    font-size: 11px;
+}
+
+#columnsMenu {
+    display: none;
+    position: fixed;
+    top: 56px;
+    left: 8px;
+    z-index: 900;
+    background: white;
+    border: 1px solid #bbb;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+}
+
+#columnsMenu label {
+    display: block;
+    margin: 4px 0;
+    white-space: nowrap;
+}
+
+#descModalBackdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.35);
+    z-index: 1000;
+}
+
+#descModal {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(780px, 85vw);
+    max-height: 75vh;
+    background: white;
+    border-radius: 8px;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+    overflow: hidden;
+}
+
+#descHeader {
+    padding: 10px 14px;
+    border-bottom: 1px solid #ddd;
+    font-weight: bold;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+#descBody {
+    padding: 14px;
+    white-space: pre-wrap;
+    overflow: auto;
+    max-height: calc(75vh - 54px);
+    font-family: Consolas, Menlo, monospace;
+    font-size: 12px;
+}
+
+#descClose {
+    cursor: pointer;
+    border: none;
+    background: #eee;
+    border-radius: 4px;
+    padding: 3px 8px;
+}
+</style>
+</head>
+
+<body>
+<div id="toolbar">
+    <span class="toolbar-label">All</span><input id="filterText" placeholder="All" />
+    <span class="toolbar-label">Include</span><input id="includeFilterText" class="filter-wide" placeholder="A,B,C = OR" />
+    <span class="toolbar-label">Exclude</span><input id="excludeFilterText" class="filter-wide" placeholder="old,hold = NOT" />
+    <span class="toolbar-label">Epic</span><input id="epicFilterText" placeholder="Epic" />
+    <span class="toolbar-label">Story</span><input id="storyFilterText" placeholder="Story" />
+    <span class="toolbar-label">Sub</span><input id="subtaskFilterText" placeholder="Sub" />
+
+    <label class="ms-only-label">
+        <input type="checkbox" id="msOnlyCheckbox" onchange="applyFilter()">
+        MS only
+    </label>
+
+    <label class="ms-only-label">
+        <input type="checkbox" id="msSubCheckbox" onchange="applyMsSubMode()">
+        subMS
+    </label>
+
+    <button onclick="clearFilter()">Clear</button>
+    <button onclick="toggleColumnsMenu()">Cols</button>
+
+    <select id="issueSortSelect" onchange="changeIssueSort()">
+        <option value="date">Sort: date</option>
+        <option value="summary">Sort: summary</option>
+        <option value="status">Sort: status</option>
+        <option value="assignee">Sort: assignee</option>
+        <option value="priority">Sort: priority</option>
+        <option value="day2nms">Sort: Day2NMS</option>
+    </select>
+
+    <button onclick="expandAll()">Expand</button>
+    <button onclick="collapseAll()">Collapse</button>
+
+    <select id="scaleSelect" onchange="changeScale()">
+        <option value="week">Week</option>
+        <option value="month">Month</option>
+        <option value="quarter">Quarter</option>
+        <option value="year">Year</option>
+    </select>
+
+    <select id="viewModeSelect" onchange="changeViewMode()">
+        <option value="both">Both</option>
+        <option value="table">Table</option>
+        <option value="gantt">Gantt</option>
+    </select>
+
+    <button onclick="saveSettings()">Save</button>
+    <span id="saveStatus"></span>
+    <span class="csv-date">Jira data synced: __CSV_MTIME__</span>
+</div>
+
+<div id="columnsMenu">
+    <label><input type="checkbox" id="col_taskSize" onchange="applyColumnVisibility()"> Task size</label>
+    <label><input type="checkbox" id="col_nextMilestone" onchange="applyColumnVisibility()"> Next milestone</label>
+    <label><input type="checkbox" id="col_day2nms" onchange="applyColumnVisibility()"> Day2NMS</label>
+    <label><input type="checkbox" id="col_status" onchange="applyColumnVisibility()"> Status</label>
+    <label><input type="checkbox" id="col_assignee" onchange="applyColumnVisibility()"> Assignee</label>
+    <label><input type="checkbox" id="col_start" onchange="applyColumnVisibility()"> Start</label>
+    <label><input type="checkbox" id="col_end" onchange="applyColumnVisibility()"> Due</label>
+    <label><input type="checkbox" id="col_labels" onchange="applyColumnVisibility()"> Labels</label>
+    <label><input type="checkbox" id="col_priority" onchange="applyColumnVisibility()"> Priority</label>
+    <span id="dynamicLinkColumnToggles"></span>
+</div>
+
+<div id="main">
+    <div id="grid" class="ag-theme-quartz"></div>
+    <div id="gantt_area"><div id="gantt"></div></div>
+</div>
+
+<div id="descModalBackdrop" onclick="closeDescriptionModal()">
+    <div id="descModal" onclick="event.stopPropagation()">
+        <div id="descHeader">
+            <span id="descTitle"></span>
+            <button id="descClose" onclick="closeDescriptionModal()">Close</button>
+        </div>
+        <div id="descBody"></div>
+    </div>
+</div>
+
+<script>
+const allRowsBase = __ROW_DATA__;
+const defaultSettings = __DEFAULT_SETTINGS__;
+const linkColumns = __LINK_COLUMNS__;
+
+let allRows = allRowsBase;
+let byId = Object.fromEntries(allRows.map(r => [r.id, r]));
+
+let expanded = new Set();
+let filterText = defaultSettings.topFilter || "";
+let includeFilterText = defaultSettings.includeFilter || "";
+let excludeFilterText = defaultSettings.excludeFilter || "";
+let epicFilterText = defaultSettings.epicFilter || "";
+let storyFilterText = defaultSettings.storyFilter || "";
+let subtaskFilterText = defaultSettings.subtaskFilter || "";
+let msOnly = defaultSettings.msOnly || false;
+let msSub = defaultSettings.msSub || false;
+let scaleMode = defaultSettings.scaleMode || "month";
+let viewMode = defaultSettings.viewMode || "both";
+let issueSortMode = defaultSettings.issueSortMode || "date";
+let selectedId = null;
+let currentTodayX = null;
+
+let visibleColumns = defaultSettings.visibleColumns || {
+    taskSize: true,
+    nextMilestone: true,
+    day2nms: true,
+    status: true,
+    assignee: true,
+    start: true,
+    end: true,
+    labels: false,
+    priority: false
+};
+
+linkColumns.forEach(col => {
+    const key = "link::" + col;
+    if (!(key in visibleColumns)) visibleColumns[key] = true;
+});
+
+let syncLock = false;
+let gridScrollEl = null;
+
+const ROW_HEIGHT_NORMAL = 30;
+const ROW_HEIGHT_SUB_BASE = 42;
+const SUB_LANE_HEIGHT = 12;
+const HEADER_HEIGHT = 46;
+const GANTT_LABEL_WIDTH_GANTT_ONLY = 230;
+
+function calcLinkColumnWidth(name) {
+    return Math.max(45, Math.min(140, String(name || "").length * 8 + 14));
+}
+
+function linkValueGetter(params) {
+    const colName = params.colDef.headerName;
+    if (!params.data || !params.data.externalLinks) return "";
+    return params.data.externalLinks[colName] || "";
+}
+
+function linkRenderer(params) {
+    const url = params.value;
+    if (!url) return "";
+
+    const colName = params.colDef.headerName;
+
+    return `
+        <a href="${url}"
+           class="external-link"
+           target="_blank"
+           onclick="event.stopPropagation()">
+           ${colName}
+        </a>
+    `;
+}
+
+function isExternalMsName(name) {
+    return String(name || "").startsWith("◆");
+}
+
+function subMsMonthKey(dateStr) {
+    return String(dateStr || "").slice(0, 7);
+}
+
+function maxSubMsPerMonth(row) {
+    const counts = {};
+
+    (row.subMilestones || []).forEach(sub => {
+        const key = subMsMonthKey(sub.date);
+        if (!key) return;
+        counts[key] = (counts[key] || 0) + 1;
+    });
+
+    const vals = Object.values(counts);
+    return vals.length ? Math.max(...vals) : 0;
+}
+
+function rowHeightFor(row) {
+    if (!msSub) return ROW_HEIGHT_NORMAL;
+    const n = maxSubMsPerMonth(row);
+    if (n === 0) return ROW_HEIGHT_NORMAL;
+    return ROW_HEIGHT_SUB_BASE + n * SUB_LANE_HEIGHT;
+}
+
+function subMsLaneMap(row) {
+    const monthCounters = {};
+    const map = new Map();
+
+    (row.subMilestones || []).forEach((sub, subIndex) => {
+        const month = subMsMonthKey(sub.date);
+        const lane = monthCounters[month] || 0;
+        monthCounters[month] = lane + 1;
+        map.set(String(subIndex), lane);
+    });
+
+    return map;
+}
+
+function applyMsSubMode() {
+    msSub = document.querySelector("#msSubCheckbox").checked;
+    gridApi.resetRowHeights();
+    gridApi.refreshCells({force: true});
+    drawTimeline(getDisplayedGridRows());
+}
+
+function ganttLabelWidth() {
+    return viewMode === "gantt" ? GANTT_LABEL_WIDTH_GANTT_ONLY : 0;
+}
+
+if (defaultSettings.expanded === "all") {
+    expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
+} else if (Array.isArray(defaultSettings.expandedIds)) {
+    expanded = new Set(defaultSettings.expandedIds);
+}
+
+document.querySelector("#filterText").value = filterText;
+document.querySelector("#includeFilterText").value = includeFilterText;
+document.querySelector("#excludeFilterText").value = excludeFilterText;
+document.querySelector("#epicFilterText").value = epicFilterText;
+document.querySelector("#storyFilterText").value = storyFilterText;
+document.querySelector("#subtaskFilterText").value = subtaskFilterText;
+document.querySelector("#msOnlyCheckbox").checked = msOnly;
+document.querySelector("#msSubCheckbox").checked = msSub;
+document.querySelector("#scaleSelect").value = scaleMode;
+document.querySelector("#viewModeSelect").value = viewMode;
+document.querySelector("#issueSortSelect").value = issueSortMode;
+
+function dayWidth() {
+    if (scaleMode === "week") return 5;
+    if (scaleMode === "month") return 1.6;
+    if (scaleMode === "quarter") return 0.65;
+    if (scaleMode === "year") return 0.25;
+    return 1.6;
+}
+
+function parseDate(s) {
+    if (!s) return null;
+    const d = new Date(s + "T00:00:00");
+    if (isNaN(d.getTime())) return null;
+    return d;
+}
+
+function effectiveNextMilestone(row) {
+    const list = [];
+
+    (row.milestones || []).forEach(ms => {
+        if (isExternalMsName(ms.name)) return;
+
+        if (ms.status !== "done" && ms.date) {
+            list.push({name: ms.name, date: ms.date, type: "MS"});
+        }
+    });
+
+    if (msSub) {
+        (row.subMilestones || []).forEach(sub => {
+            if (isExternalMsName(sub.name)) return;
+
+            if (sub.status !== "done" && sub.date) {
+                list.push({name: sub.name, date: sub.date, type: "subMS"});
+            }
+        });
+    }
+
+    if (list.length === 0) return null;
+
+    list.sort((a, b) => a.date.localeCompare(b.date));
+    return list[0];
+}
+
+function calcDay2Nms(row) {
+    const ms = effectiveNextMilestone(row);
+    if (!ms || !ms.date) return "";
+
+    const today = new Date();
+    const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const d = parseDate(ms.date);
+
+    if (!d) return "";
+    return daysBetween(t, d);
+}
+
+function dateMinStr(...vals) {
+    const filtered = vals.filter(v => v);
+    if (filtered.length === 0) return "";
+    return filtered.sort()[0];
+}
+
+function dateMaxStr(...vals) {
+    const filtered = vals.filter(v => v);
+    if (filtered.length === 0) return "";
+    return filtered.sort()[filtered.length - 1];
+}
+
+function daysBetween(a, b) {
+    return Math.round((b - a) / (1000 * 60 * 60 * 24));
+}
+
+function addDays(d, n) {
+    const x = new Date(d);
+    x.setDate(x.getDate() + n);
+    return x;
+}
+
+function startOfWeek(d) {
+    const x = new Date(d);
+    const day = x.getDay();
+    const diff = day === 0 ? -6 : 1 - day;
+    x.setDate(x.getDate() + diff);
+    return new Date(x.getFullYear(), x.getMonth(), x.getDate());
+}
+
+function fmtMonth(d) {
+    return d.getFullYear() + "\n" + String(d.getMonth() + 1).padStart(2, "0");
+}
+
+function fmtWeek(d) {
+    return fmtMonth(d) + "/" + String(d.getDate()).padStart(2, "0");
+}
+
+function fmtQuarter(d) {
+    const q = Math.floor(d.getMonth() / 3) + 1;
+    const m1 = d.getMonth() + 1;
+    return d.getFullYear() + "\nQ" + q + "\n" + m1 + " " + (m1 + 1) + " " + (m1 + 2);
+}
+
+function fmtYear(d) {
+    return String(d.getFullYear());
+}
+
+function splitTerms(text) {
+    return String(text || "")
+        .split(/[,\n]/)
+        .map(x => x.trim().toLowerCase())
+        .filter(x => x.length > 0);
+}
+
+function searchableText(row) {
+    const linkText = Object.values(row.externalLinks || {}).join(" ");
+
+    return [
+        row.id,
+        row.type,
+        row.summary,
+        row.status,
+        row.assignee,
+        row.labels,
+        row.priority,
+        row.taskSize,
+        row.nextMilestone,
+        row.nextMilestoneDate,
+        row.epicSummary,
+        row.storySummary,
+        row.subtaskSummary,
+        linkText
+    ].join(" ").toLowerCase();
+}
+
+function containsText(value, text) {
+    if (!text) return true;
+    return String(value || "").toLowerCase().includes(text.toLowerCase());
+}
+
+function rowMatchesAll(row, text) {
+    const terms = splitTerms(text);
+    if (terms.length === 0) return true;
+
+    const s = searchableText(row);
+    return terms.every(term => s.includes(term));
+}
+
+function rowMatchesIncludeExclude(row) {
+    const text = searchableText(row);
+    const includes = splitTerms(includeFilterText);
+    const excludes = splitTerms(excludeFilterText);
+
+    if (includes.length > 0 && !includes.some(term => text.includes(term))) return false;
+    if (excludes.length > 0 && excludes.some(term => text.includes(term))) return false;
+
+    return true;
+}
+
+function rowMatchesIssueTypeFilters(row) {
+    if (epicFilterText && !containsText(row.epicSummary, epicFilterText)) return false;
+    if (storyFilterText && !containsText(row.storySummary, storyFilterText)) return false;
+    if (subtaskFilterText && !containsText(row.subtaskSummary, subtaskFilterText)) return false;
+    return true;
+}
+
+function rowMatches(row) {
+    if (msOnly && !row.hasMsBlock) return false;
+    if (!rowMatchesIncludeExclude(row)) return false;
+    return rowMatchesAll(row, filterText) && rowMatchesIssueTypeFilters(row);
+}
+
+function includeAncestors(ids) {
+    const result = new Set();
+
+    for (const id of ids) {
+        let cur = byId[id];
+
+        while (cur) {
+            result.add(cur.id);
+            if (!cur.parent || !byId[cur.parent]) break;
+            cur = byId[cur.parent];
+        }
+    }
+
+    return result;
+}
+
+function expandAncestorsOfMatchedRows() {
+    const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
+    const ancestorIds = includeAncestors(matchedIds);
+
+    for (const id of ancestorIds) {
+        const r = byId[id];
+        if (r && r.hasChildren) expanded.add(id);
+    }
+}
+
+function isVisibleByExpand(row, allowedIds) {
+    let cur = row;
+
+    while (cur.parent && byId[cur.parent]) {
+        if (!expanded.has(cur.parent)) return false;
+        cur = byId[cur.parent];
+    }
+
+    if (allowedIds && !allowedIds.has(row.id)) return false;
+    return true;
+}
+
+function sortFlatTreeRows(rows, mode) {
+    const map = Object.fromEntries(rows.map(r => [r.id, r]));
+    const childMap = {};
+    const rootRows = [];
+
+    rows.forEach(r => {
+        if (!childMap[r.id]) childMap[r.id] = [];
+    });
+
+    rows.forEach(r => {
+        if (r.parent && map[r.parent]) {
+            if (!childMap[r.parent]) childMap[r.parent] = [];
+            childMap[r.parent].push(r);
+        } else {
+            rootRows.push(r);
+        }
+    });
+
+    function keyValue(r) {
+        if (mode === "summary") return (r.summary || "").toLowerCase();
+        if (mode === "status") return (r.status || "").toLowerCase();
+        if (mode === "assignee") return (r.assignee || "").toLowerCase();
+
+        if (mode === "priority") {
+            const order = {"Highest": "0", "High": "1", "Medium": "2", "Low": "3"};
+            return order[r.priority] || "9";
+        }
+
+        if (mode === "day2nms") {
+            const n = calcDay2Nms(r);
+            if (n === "" || n === null || n === undefined) return 999999;
+            return Number(n);
+        }
+
+        return r.start || r.msStart || r.rollupStart || "9999-99-99";
+    }
+
+    function cmp(a, b) {
+        const av = keyValue(a);
+        const bv = keyValue(b);
+
+        if (av < bv) return -1;
+        if (av > bv) return 1;
+        return a.id.localeCompare(b.id);
+    }
+
+    function walk(r, out) {
+        out.push(r);
+        const kids = (childMap[r.id] || []).sort(cmp);
+        kids.forEach(k => walk(k, out));
+    }
+
+    const out = [];
+    rootRows.sort(cmp).forEach(r => walk(r, out));
+    return out;
+}
+
+function hasAnyFilter() {
+    return Boolean(
+        filterText ||
+        includeFilterText ||
+        excludeFilterText ||
+        epicFilterText ||
+        storyFilterText ||
+        subtaskFilterText ||
+        msOnly
+    );
+}
+
+function buildVisibleRows() {
+    let allowedIds = null;
+    let matchedSet = null;
+    const anyFilter = hasAnyFilter();
+
+    if (anyFilter) {
+        const matchedIds = allRows.filter(r => rowMatches(r)).map(r => r.id);
+        matchedSet = new Set(matchedIds);
+        allowedIds = includeAncestors(matchedIds);
+    }
+
+    let rows = allRows
+        .filter(r => isVisibleByExpand(r, allowedIds))
+        .map(r => ({
+            ...r,
+            filterMatched: !anyFilter || matchedSet.has(r.id),
+            day2nms: calcDay2Nms(r)
+        }));
+
+    return sortFlatTreeRows(rows, issueSortMode);
+}
+
+function typeBadgeClass(type) {
+    if (type === "Epic") return "badge badge-epic";
+    if (type === "Story") return "badge badge-story";
+    if (type === "Sub-task" || type === "Subtask") return "badge badge-sub";
+    return "badge";
+}
+
+function openDescriptionModal(id) {
+    const r = byId[id];
+    if (!r) return;
+
+    document.querySelector("#descTitle").textContent = r.id + " - " + r.summary;
+    document.querySelector("#descBody").textContent = r.description || "(No description)";
+    document.querySelector("#descModalBackdrop").style.display = "block";
+}
+
+function closeDescriptionModal() {
+    document.querySelector("#descModalBackdrop").style.display = "none";
+}
+
+function issueRenderer(params) {
+    const r = params.data;
+    const indent = r.level * 20;
+
+    const toggle = r.hasChildren
+        ? `<span class="toggle" onclick="toggleRow('${r.id}')">${expanded.has(r.id) ? "▼" : "?"}</span>`
+        : `<span class="toggle-empty"></span>`;
+
+    return `
+        <div class="issue-cell" style="padding-left:${indent}px">
+            ${toggle}
+            <span class="${typeBadgeClass(r.type)}">${r.type}</span>
+            <a href="${r.url}" target="_blank" class="issue-key"
+               onclick="event.stopPropagation();" title="Open ${r.id} in Jira">${r.id}</a>
+            <span class="summary-link" onclick="event.stopPropagation(); openDescriptionModal('${r.id}')">${r.summary}</span>
+        </div>
+    `;
+}
+
+function day2nmsRenderer(params) {
+    const n = calcDay2Nms(params.data);
+    if (n === "" || n === null || n === undefined) return "";
+
+    let cls = "";
+    if (n < 0) cls = "day2nms-overdue";
+    else if (n <= 10) cls = "day2nms-soon";
+
+    return `<span class="${cls}">${n}</span>`;
+}
+
+function nextMilestoneRenderer(params) {
+    const r = params.data;
+    if (!r) return "";
+
+    const ms = effectiveNextMilestone(r);
+    if (!ms) return "";
+
+    const prefix = ms.type === "subMS" ? "sub: " : "";
+    return `${prefix}${ms.name} (${ms.date})`;
+}
+
+function calcLinkColumnWidth(name) {
+    return Math.max(45, Math.min(140, String(name || "").length * 8 + 14));
+}
+
+function linkValueGetter(params) {
+    const colName = params.colDef.headerName;
+    if (!params.data || !params.data.externalLinks) return "";
+    return params.data.externalLinks[colName] || "";
+}
+
+function linkRenderer(params) {
+    const url = params.value;
+    if (!url) return "";
+
+    const colName = params.colDef.headerName;
+
+    return `
+        <a href="${url}"
+           class="external-link"
+           target="_blank"
+           onclick="event.stopPropagation()">
+           ${colName}
+        </a>
+    `;
+}
+
+function getDisplayedGridRows() {
+    const rows = [];
+    if (!gridApi) return buildVisibleRows();
+
+    for (let i = 0; i < gridApi.getDisplayedRowCount(); i++) {
+        const node = gridApi.getDisplayedRowAtIndex(i);
+        if (node && node.data) rows.push({
+            ...node.data,
+            day2nms: calcDay2Nms(node.data)
+        });
+    }
+
+    return rows;
+}
+
+function selectIssue(id, scrollIntoView=false) {
+    selectedId = id;
+
+    gridApi.forEachNode(node => {
+        if (node.data && node.data.id === id) {
+            node.setSelected(true);
+            if (scrollIntoView) gridApi.ensureNodeVisible(node, "middle");
+        } else {
+            node.setSelected(false);
+        }
+    });
+
+    gridApi.redrawRows();
+    drawTimeline(getDisplayedGridRows());
+}
+
+const linkColumnDefs = linkColumns.map(col => ({
+    headerName: col,
+    colId: "link::" + col,
+    valueGetter: linkValueGetter,
+    cellRenderer: linkRenderer,
+    width: calcLinkColumnWidth(col),
+    minWidth: 45,
+    maxWidth: 140,
+    sortable: false,
+    filter: false,
+    resizable: true,
+    cellStyle: { textAlign: "center" }
+}));
+
+// AG Grid sorts the flat rows first. Rebuild the visible tree afterwards,
+// preserving the sorted order only among siblings at the same hierarchy level.
+function preserveHierarchyAfterSort(params) {
+    const nodes = params.nodes;
+    const byNodeId = new Map();
+    const childrenByParent = new Map();
+    const roots = [];
+
+    nodes.forEach(node => {
+        if (node.data && node.data.id) byNodeId.set(node.data.id, node);
+    });
+
+    // The input order is already sorted by AG Grid (including multi-column sorts).
+    // Keep that order within each sibling group, never across parent boundaries.
+    nodes.forEach(node => {
+        if (!node.data) {
+            roots.push(node);
+            return;
+        }
+        const parentId = node.data.parent;
+        if (parentId && parentId !== node.data.id && byNodeId.has(parentId)) {
+            if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+            childrenByParent.get(parentId).push(node);
+        } else {
+            roots.push(node);
+        }
+    });
+
+    const ordered = [];
+    const visited = new Set();
+    function appendSubtree(node) {
+        if (visited.has(node)) return;
+        visited.add(node);
+        ordered.push(node);
+        const id = node.data && node.data.id;
+        if (id) (childrenByParent.get(id) || []).forEach(appendSubtree);
+    }
+
+    roots.forEach(appendSubtree);
+    // Defensive fallback for malformed/cyclic parent references.
+    nodes.forEach(appendSubtree);
+    nodes.splice(0, nodes.length, ...ordered);
+}
+
+const gridOptions = {
+    rowData: buildVisibleRows(),
+    headerHeight: HEADER_HEIGHT,
+    rowHeight: ROW_HEIGHT_NORMAL,
+    getRowHeight: params => rowHeightFor(params.data),
+    rowSelection: "single",
+    suppressRowClickSelection: false,
+    getRowId: params => params.data.id,
+    postSortRows: preserveHierarchyAfterSort,
+
+    columnDefs: [
+        {
+            field: "summary",
+            headerName: "Issue",
+            minWidth: 330,
+            flex: 2,
+            cellRenderer: issueRenderer,
+            sortable: true,
+            filter: true
+        },
+        { field: "taskSize", headerName: "Size", width: 58, sortable: true, filter: true },
+        { field: "nextMilestone", headerName: "Next MS", width: 130, sortable: true, filter: true, cellRenderer: nextMilestoneRenderer },
+        { field: "day2nms", headerName: "Day2NMS", width: 82, sortable: true, filter: true, cellRenderer: day2nmsRenderer },
+        ...linkColumnDefs,
+        { field: "status", headerName: "Status", width: 82, sortable: true, filter: true },
+        { field: "assignee", headerName: "Assignee", width: 84, sortable: true, filter: true },
+        { field: "start", headerName: "Start", width: 78, sortable: true, filter: true },
+        { field: "end", headerName: "Due", width: 78, sortable: true, filter: true },
+        { field: "labels", headerName: "Labels", width: 125, sortable: true, filter: true },
+        { field: "priority", headerName: "Prio", width: 65, sortable: true, filter: true }
+    ],
+
+    defaultColDef: {
+        sortable: true,
+        filter: true,
+        resizable: true
+    },
+
+    getRowClass: params => {
+        const classes = [];
+        const anyFilter = hasAnyFilter();
+
+        if (anyFilter && !params.data.filterMatched) classes.push("dim-row");
+        if (params.data && params.data.id === selectedId) classes.push("selected-grid-row");
+
+        return classes;
+    },
+
+    onRowClicked: event => {
+        if (event.data) selectIssue(event.data.id, false);
+    },
+
+    onFilterChanged: () => {
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    },
+
+    onSortChanged: () => {
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    },
+
+    onModelUpdated: () => {
+        drawTimeline(getDisplayedGridRows());
+        syncVerticalScrollSetup();
+    },
+
+    animateRows: false
+};
+
+const gridDiv = document.querySelector("#grid");
+const gridApi = agGrid.createGrid(gridDiv, gridOptions);
+
+if (defaultSettings.columnFilterModel) {
+    gridApi.setFilterModel(defaultSettings.columnFilterModel);
+}
+
+if (defaultSettings.sortModel && defaultSettings.sortModel.length > 0) {
+    gridApi.applyColumnState({
+        state: defaultSettings.sortModel,
+        defaultState: { sort: null }
+    });
+}
+
+function initColumnMenu() {
+    const linkToggleHost = document.querySelector("#dynamicLinkColumnToggles");
+    linkToggleHost.innerHTML = "";
+
+    linkColumns.forEach(col => {
+        const key = "link::" + col;
+        const label = document.createElement("label");
+        label.innerHTML = `<input type="checkbox" id="col_${key}" onchange="applyColumnVisibility()"> ${col}`;
+        linkToggleHost.appendChild(label);
+    });
+
+    [
+        "taskSize",
+        "nextMilestone",
+        "day2nms",
+        "status",
+        "assignee",
+        "start",
+        "end",
+        "labels",
+        "priority"
+    ].forEach(col => {
+        const el = document.querySelector("#col_" + col);
+        if (el) el.checked = visibleColumns[col] !== false;
+    });
+
+    linkColumns.forEach(col => {
+        const key = "link::" + col;
+        const el = document.getElementById("col_" + key);
+        if (el) el.checked = visibleColumns[key] !== false;
+    });
+}
+
+function applyColumnVisibility() {
+    [
+        "taskSize",
+        "nextMilestone",
+        "day2nms",
+        "status",
+        "assignee",
+        "start",
+        "end",
+        "labels",
+        "priority"
+    ].forEach(col => {
+        const el = document.querySelector("#col_" + col);
+        if (!el) return;
+
+        visibleColumns[col] = el.checked;
+        gridApi.setColumnsVisible([col], el.checked);
+    });
+
+    linkColumns.forEach(col => {
+        const key = "link::" + col;
+        const el = document.getElementById("col_" + key);
+        if (!el) return;
+
+        visibleColumns[key] = el.checked;
+        gridApi.setColumnsVisible([key], el.checked);
+    });
+
+    setTimeout(() => {
+        gridApi.sizeColumnsToFit();
+        gridApi.resetRowHeights();
+        drawTimeline(getDisplayedGridRows());
+    }, 0);
+}
+
+function toggleColumnsMenu() {
+    const menu = document.querySelector("#columnsMenu");
+    menu.style.display = menu.style.display === "block" ? "none" : "block";
+}
+
+function findGridScrollElement() {
+    return document.querySelector("#grid .ag-body-viewport");
+}
+
+function syncVerticalScrollSetup() {
+    setTimeout(() => {
+        const ganttArea = document.querySelector("#gantt_area");
+        const el = findGridScrollElement();
+
+        if (!el || el === gridScrollEl) return;
+
+        gridScrollEl = el;
+
+        gridScrollEl.addEventListener("scroll", () => {
+            if (syncLock) return;
+            syncLock = true;
+            ganttArea.scrollTop = gridScrollEl.scrollTop;
+            syncLock = false;
+        });
+
+        ganttArea.addEventListener("scroll", () => {
+            if (syncLock) return;
+            syncLock = true;
+            if (gridScrollEl) gridScrollEl.scrollTop = ganttArea.scrollTop;
+            syncLock = false;
+        });
+    }, 0);
+}
+
+function barClass(row, rollup=false) {
+    let cls = "timeline-bar";
+
+    if (rollup) cls += " rollup";
+
+    if (row.type === "Epic") cls += " epic";
+    else if (row.type === "Story") cls += " story";
+    else if (row.type === "Sub-task" || row.type === "Subtask") cls += " sub";
+
+    if (row.status === "Blocked") cls += " blocked";
+    if (row.id === selectedId) cls += " selected-bar";
+
+    return cls;
+}
+
+function labelStepStart(minDate) {
+    if (scaleMode === "week") return startOfWeek(minDate);
+    if (scaleMode === "month") return new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+    if (scaleMode === "quarter") return new Date(minDate.getFullYear(), Math.floor(minDate.getMonth() / 3) * 3, 1);
+    return new Date(minDate.getFullYear(), 0, 1);
+}
+
+function nextLabelDate(d) {
+    if (scaleMode === "week") return addDays(d, 7);
+    if (scaleMode === "month") return new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    if (scaleMode === "quarter") return new Date(d.getFullYear(), d.getMonth() + 3, 1);
+    return new Date(d.getFullYear() + 1, 0, 1);
+}
+
+function formatLabel(d) {
+    if (scaleMode === "week") return fmtWeek(d);
+    if (scaleMode === "month") return fmtMonth(d);
+    if (scaleMode === "quarter") return fmtQuarter(d);
+    return fmtYear(d);
+}
+
+function openJira(url) {
+    window.open(url, "_blank");
+}
+
+function scrollGanttToToday() {
+    if (currentTodayX === null) return;
+
+    const ganttArea = document.querySelector("#gantt_area");
+    if (!ganttArea || ganttArea.style.display === "none") return;
+
+    const target = Math.max(currentTodayX - ganttArea.clientWidth * 0.35, 0);
+    ganttArea.scrollLeft = target;
+}
+
+function drawRangeBar(rowDiv, r, minDate, rangeStart, rangeEnd, DW, className, title) {
+    const s = parseDate(rangeStart);
+    const e = parseDate(rangeEnd);
+    if (!s || !e || e < s) return;
+
+    const x = ganttLabelWidth() + daysBetween(minDate, s) * DW;
+    const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
+
+    const bar = document.createElement("div");
+    bar.className = className;
+    bar.style.left = x + "px";
+    bar.style.width = barWidth + "px";
+    bar.title = title || "";
+
+    bar.addEventListener("click", ev => {
+        ev.stopPropagation();
+        selectIssue(r.id, true);
+        openDescriptionModal(r.id);
+    });
+
+    bar.addEventListener("dblclick", ev => {
+        ev.stopPropagation();
+        openJira(r.url);
+    });
+
+    rowDiv.appendChild(bar);
+}
+
+function drawTimeline(rows) {
+    const gantt = document.querySelector("#gantt");
+    gantt.innerHTML = "";
+
+    const DW = dayWidth();
+    const labelWidth = ganttLabelWidth();
+
+    const datedFromTasks = rows
+        .map(r => {
+            const rangeStart = dateMinStr(r.start, r.msStart, r.rollupStart);
+            const rangeEnd = dateMaxStr(r.end, r.msEnd, r.rollupEnd);
+            return {...r, s: parseDate(rangeStart), e: parseDate(rangeEnd)};
+        })
+        .filter(r => r.s && r.e && r.e >= r.s);
+
+    const datedFromMs = rows.flatMap(r => [
+        ...(r.milestones || []).map(ms => ({...ms, d: parseDate(ms.date)})),
+        ...(r.subMilestones || []).map(sub => ({...sub, d: parseDate(sub.date)}))
+    ]).filter(ms => ms.d);
+
+    if (datedFromTasks.length === 0 && datedFromMs.length === 0) {
+        currentTodayX = null;
+        gantt.innerHTML = "<div style='padding:12px'>No date data</div>";
+        return;
+    }
+
+    let allDates = [
+        ...datedFromTasks.flatMap(r => [r.s, r.e]),
+        ...datedFromMs.map(ms => ms.d)
+    ];
+
+    let minDate = new Date(Math.min(...allDates));
+    let maxDate = new Date(Math.max(...allDates));
+
+    minDate = labelStepStart(minDate);
+    maxDate = addDays(new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1), 15);
+
+    if (scaleMode === "year") {
+        minDate = new Date(minDate.getFullYear(), 0, 1);
+        maxDate = new Date(maxDate.getFullYear() + 1, 0, 1);
+    }
+
+    const totalDays = daysBetween(minDate, maxDate) + 1;
+    const timelineWidth = totalDays * DW;
+    const width = Math.max(labelWidth + timelineWidth, labelWidth + 520);
+
+    const rowHeights = rows.map(r => rowHeightFor(r));
+    const totalRowsHeight = rowHeights.reduce((a, b) => a + b, 0);
+    const height = HEADER_HEIGHT + totalRowsHeight;
+
+    gantt.style.width = width + "px";
+    gantt.style.height = height + "px";
+
+    const header = document.createElement("div");
+    header.className = "timeline-header";
+    header.style.width = width + "px";
+    gantt.appendChild(header);
+
+    if (viewMode === "gantt") {
+        const fixedHeader = document.createElement("div");
+        fixedHeader.className = "gantt-fixed-header";
+        fixedHeader.textContent = "Issue / Assignee / Summary";
+        header.appendChild(fixedHeader);
+    }
+
+    let curLabel = labelStepStart(minDate);
+
+    while (curLabel <= maxDate) {
+        const x = labelWidth + daysBetween(minDate, curLabel) * DW;
+
+        const label = document.createElement("div");
+        label.className = "time-label";
+        label.style.left = x + "px";
+        label.style.height = height + "px";
+        label.textContent = formatLabel(curLabel);
+
+        header.appendChild(label);
+        curLabel = nextLabelDate(curLabel);
+    }
+
+    if (scaleMode === "quarter") {
+        let monthCursor = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+
+        while (monthCursor <= maxDate) {
+            const x = labelWidth + daysBetween(minDate, monthCursor) * DW;
+
+            const line = document.createElement("div");
+            line.className = "month-minor-line";
+            line.style.left = x + "px";
+            gantt.appendChild(line);
+
+            monthCursor = new Date(
+                monthCursor.getFullYear(),
+                monthCursor.getMonth() + 1,
+                1
+            );
+        }
+    }
+
+    if (scaleMode === "week") {
+        for (let i = 0; i < totalDays; i++) {
+            const d = addDays(minDate, i);
+
+            if (d.getDay() === 0 || d.getDay() === 6) {
+                const w = document.createElement("div");
+                w.className = "weekend";
+                w.style.left = (labelWidth + i * DW) + "px";
+                w.style.width = DW + "px";
+                gantt.appendChild(w);
+            }
+        }
+    }
+
+    const today = new Date();
+    const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const todayX = labelWidth + daysBetween(minDate, todayDate) * DW;
+
+    currentTodayX = null;
+
+    if (todayX >= labelWidth && todayX <= width) {
+        currentTodayX = todayX;
+
+        const line = document.createElement("div");
+        line.className = "today-line";
+        line.style.left = todayX + "px";
+        gantt.appendChild(line);
+    }
+
+    let y = HEADER_HEIGHT;
+
+    rows.forEach((r, idx) => {
+        const rowHeight = rowHeights[idx];
+
+        const rowDiv = document.createElement("div");
+        const anyFilter = hasAnyFilter();
+
+        rowDiv.className =
+            "timeline-row"
+            + ((anyFilter && !r.filterMatched) ? " dim" : "")
+            + ((r.id === selectedId) ? " selected-timeline-row" : "");
+
+        rowDiv.style.left = "0px";
+        rowDiv.style.top = y + "px";
+        rowDiv.style.width = width + "px";
+        rowDiv.style.height = rowHeight + "px";
+
+        rowDiv.addEventListener("click", () => selectIssue(r.id, true));
+        gantt.appendChild(rowDiv);
+
+        const assignee = r.assignee && r.assignee !== "Unassigned" ? r.assignee : "";
+
+        if (viewMode === "gantt") {
+            const rowLabel = document.createElement("div");
+            rowLabel.className = "gantt-row-label";
+            rowLabel.style.height = rowHeight + "px";
+            rowLabel.innerHTML = `
+                <div class="gantt-row-label-key">${r.id}${assignee ? " / " + assignee : ""}</div>
+                <div class="gantt-row-label-summary">${r.summary}</div>
+            `;
+            rowLabel.addEventListener("click", ev => {
+                ev.stopPropagation();
+                selectIssue(r.id, true);
+                openDescriptionModal(r.id);
+            });
+            rowDiv.appendChild(rowLabel);
+        }
+
+        const hasTaskDates = Boolean(r.start && r.end);
+        const taskStart = r.start;
+        const taskEnd = r.end;
+
+        const msRangeStart = r.msStart;
+        const msRangeEnd = r.msEnd;
+
+        const combinedStart = dateMinStr(r.start, r.msStart, r.rollupStart);
+        const combinedEnd = dateMaxStr(r.end, r.msEnd, r.rollupEnd);
+
+        const shouldDrawMsRangeBehind =
+            hasTaskDates &&
+            msRangeStart &&
+            msRangeEnd &&
+            (msRangeStart < taskStart || msRangeEnd > taskEnd);
+
+        if (shouldDrawMsRangeBehind) {
+            drawRangeBar(
+                rowDiv,
+                r,
+                minDate,
+                combinedStart,
+                combinedEnd,
+                DW,
+                "timeline-bar ms-range",
+                `${r.id} MS range\n${combinedStart} - ${combinedEnd}\nTask: ${taskStart} - ${taskEnd}`
+            );
+        }
+
+        const displayStart = hasTaskDates ? taskStart : combinedStart;
+        const displayEnd = hasTaskDates ? taskEnd : combinedEnd;
+        const isRollup = !hasTaskDates && displayStart && displayEnd;
+
+        const s = parseDate(displayStart);
+        const e = parseDate(displayEnd);
+
+        if (s && e && e >= s) {
+            const x = labelWidth + daysBetween(minDate, s) * DW;
+            const barWidth = Math.max((daysBetween(s, e) + 1) * DW, 5);
+
+            const bar = document.createElement("div");
+            bar.className = barClass(r, isRollup);
+            bar.style.left = x + "px";
+            bar.style.width = barWidth + "px";
+            bar.title = `${r.id} ${r.summary}\n${displayStart} - ${displayEnd}${isRollup ? " (rollup / MS range)" : ""}\n${r.status} / ${r.assignee}`;
+
+            bar.innerHTML = `
+                <span class="timeline-bar-text">${r.summary}</span>
+                <span class="timeline-bar-subtext">${r.id}${assignee ? " / " + assignee : ""}${isRollup ? " / rollup" : ""}</span>
+            `;
+
+            bar.addEventListener("click", ev => {
+                ev.stopPropagation();
+                selectIssue(r.id, true);
+                openDescriptionModal(r.id);
+            });
+
+            bar.addEventListener("dblclick", ev => {
+                ev.stopPropagation();
+                openJira(r.url);
+            });
+
+            rowDiv.appendChild(bar);
+        }
+
+        (r.milestones || []).forEach((ms, msIndex) => {
+            const md = parseDate(ms.date);
+            if (!md) return;
+
+            const mx = labelWidth + daysBetween(minDate, md) * DW;
+            const labelClass = msIndex % 2 === 0 ? "top" : "bottom";
+
+            const marker = document.createElement("div");
+            marker.className = "milestone " + (ms.status === "done" ? "done" : "open");
+            marker.style.left = (mx - 6) + "px";
+            marker.style.top = "9px";
+            marker.title = `${r.id} ${ms.name}\n${ms.date}\n${ms.status}`;
+
+            const label = document.createElement("div");
+            label.className = "milestone-label " + labelClass;
+            label.style.left = mx + "px";
+            label.textContent = ms.name;
+
+            marker.addEventListener("click", ev => {
+                ev.stopPropagation();
+                selectIssue(r.id, true);
+                openDescriptionModal(r.id);
+            });
+
+            marker.addEventListener("dblclick", ev => {
+                ev.stopPropagation();
+                openJira(r.url);
+            });
+
+            rowDiv.appendChild(marker);
+            rowDiv.appendChild(label);
+        });
+
+        if (msSub && r.subMilestones && r.subMilestones.length > 0) {
+            const laneMap = subMsLaneMap(r);
+
+            r.subMilestones.forEach((sub, subIndex) => {
+                const sd = parseDate(sub.date);
+                if (!sd) return;
+
+                const lane = laneMap.get(String(subIndex)) || 0;
+                const sy = 31 + lane * SUB_LANE_HEIGHT;
+                const sx = labelWidth + daysBetween(minDate, sd) * DW;
+
+                const subMarker = document.createElement("div");
+                subMarker.className = "sub-milestone " + (sub.status === "done" ? "done" : "open");
+                subMarker.style.left = (sx - 4) + "px";
+                subMarker.style.top = sy + "px";
+                subMarker.title = `${r.id} ${sub.name}\n${sub.date}\n${sub.status}`;
+
+                const subLabel = document.createElement("div");
+                subLabel.className = "sub-milestone-label";
+                subLabel.style.left = sx + "px";
+                subLabel.style.top = (sy - 2) + "px";
+                subLabel.textContent = sub.name;
+
+                subMarker.addEventListener("click", ev => {
+                    ev.stopPropagation();
+                    selectIssue(r.id, true);
+                    openDescriptionModal(r.id);
+                });
+
+                subMarker.addEventListener("dblclick", ev => {
+                    ev.stopPropagation();
+                    openJira(r.url);
+                });
+
+                rowDiv.appendChild(subMarker);
+                rowDiv.appendChild(subLabel);
+            });
+        }
+
+        y += rowHeight;
+    });
+
+    syncVerticalScrollSetup();
+}
+
+function refresh() {
+    const rows = buildVisibleRows();
+    gridApi.setGridOption("rowData", rows);
+
+    setTimeout(() => {
+        gridApi.resetRowHeights();
+        gridApi.refreshCells({force: true});
+
+        if (selectedId) {
+            gridApi.forEachNode(node => {
+                if (node.data && node.data.id === selectedId) node.setSelected(true);
+            });
+        }
+
+        drawTimeline(getDisplayedGridRows());
+    }, 0);
+}
+
+function toggleRow(id) {
+    if (expanded.has(id)) expanded.delete(id);
+    else expanded.add(id);
+
+    refresh();
+}
+
+function applyFilter() {
+    filterText = document.querySelector("#filterText").value.trim();
+    includeFilterText = document.querySelector("#includeFilterText").value.trim();
+    excludeFilterText = document.querySelector("#excludeFilterText").value.trim();
+    epicFilterText = document.querySelector("#epicFilterText").value.trim();
+    storyFilterText = document.querySelector("#storyFilterText").value.trim();
+    subtaskFilterText = document.querySelector("#subtaskFilterText").value.trim();
+    msOnly = document.querySelector("#msOnlyCheckbox").checked;
+
+    expandAncestorsOfMatchedRows();
+    refresh();
+}
+
+function clearFilter() {
+    filterText = "";
+    includeFilterText = "";
+    excludeFilterText = "";
+    epicFilterText = "";
+    storyFilterText = "";
+    subtaskFilterText = "";
+    msOnly = false;
+
+    document.querySelector("#filterText").value = "";
+    document.querySelector("#includeFilterText").value = "";
+    document.querySelector("#excludeFilterText").value = "";
+    document.querySelector("#epicFilterText").value = "";
+    document.querySelector("#storyFilterText").value = "";
+    document.querySelector("#subtaskFilterText").value = "";
+    document.querySelector("#msOnlyCheckbox").checked = false;
+
+    expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
+
+    gridApi.setFilterModel(null);
+    gridApi.onFilterChanged();
+
+    refresh();
+}
+
+function expandAll() {
+    expanded = new Set(allRows.filter(r => r.hasChildren).map(r => r.id));
+    refresh();
+}
+
+function collapseAll() {
+    expanded = new Set();
+    refresh();
+}
+
+function changeScale() {
+    scaleMode = document.querySelector("#scaleSelect").value;
+    drawTimeline(getDisplayedGridRows());
+    setTimeout(scrollGanttToToday, 0);
+}
+
+function changeViewMode() {
+    viewMode = document.querySelector("#viewModeSelect").value;
+
+    const grid = document.querySelector("#grid");
+    const ganttArea = document.querySelector("#gantt_area");
+
+    if (viewMode === "table") {
+        grid.style.display = "block";
+        grid.style.width = "100%";
+        ganttArea.style.display = "none";
+    } else if (viewMode === "gantt") {
+        grid.style.display = "none";
+        ganttArea.style.display = "block";
+        ganttArea.style.width = "100%";
+    } else {
+        grid.style.display = "block";
+        grid.style.width = "48%";
+        ganttArea.style.display = "block";
+        ganttArea.style.width = "52%";
+    }
+
+    setTimeout(() => {
+        gridApi.sizeColumnsToFit();
+        gridApi.resetRowHeights();
+        gridApi.refreshCells({force: true});
+        drawTimeline(getDisplayedGridRows());
+        scrollGanttToToday();
+    }, 0);
+}
+
+function changeIssueSort() {
+    issueSortMode = document.querySelector("#issueSortSelect").value;
+    refresh();
+}
+
+function collectSettings() {
+    return {
+        topFilter: document.querySelector("#filterText").value.trim(),
+        includeFilter: document.querySelector("#includeFilterText").value.trim(),
+        excludeFilter: document.querySelector("#excludeFilterText").value.trim(),
+        epicFilter: document.querySelector("#epicFilterText").value.trim(),
+        storyFilter: document.querySelector("#storyFilterText").value.trim(),
+        subtaskFilter: document.querySelector("#subtaskFilterText").value.trim(),
+        msOnly: document.querySelector("#msOnlyCheckbox").checked,
+        msSub: document.querySelector("#msSubCheckbox").checked,
+        scaleMode: document.querySelector("#scaleSelect").value,
+        viewMode: document.querySelector("#viewModeSelect").value,
+        issueSortMode: document.querySelector("#issueSortSelect").value,
+        expanded: "custom",
+        expandedIds: Array.from(expanded),
+        visibleColumns: visibleColumns,
+        columnFilterModel: gridApi.getFilterModel(),
+        sortModel: gridApi.getColumnState()
+            .filter(c => c.sort)
+            .map(c => ({
+                colId: c.colId,
+                sort: c.sort,
+                sortIndex: c.sortIndex
+            }))
+    };
+}
+
+function saveSettings() {
+    const settings = collectSettings();
+
+    const blob = new Blob(
+        [JSON.stringify(settings, null, 2)],
+        { type: "application/json" }
+    );
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+
+    a.href = url;
+    a.download = "jira_view_settings.json";
+    a.click();
+
+    URL.revokeObjectURL(url);
+
+    const status = document.querySelector("#saveStatus");
+    status.textContent = "saved";
+
+    setTimeout(() => status.textContent = "", 2500);
+}
+
+[
+    "filterText",
+    "includeFilterText",
+    "excludeFilterText",
+    "epicFilterText",
+    "storyFilterText",
+    "subtaskFilterText"
+].forEach(id => {
+    const el = document.querySelector("#" + id);
+
+    el.addEventListener("keydown", ev => {
+        if (ev.key === "Enter") applyFilter();
+    });
+
+    el.addEventListener("change", () => {
+        applyFilter();
+    });
+});
+
+document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape") {
+        closeDescriptionModal();
+        document.querySelector("#columnsMenu").style.display = "none";
+    }
+});
+
+setTimeout(() => {
+    initColumnMenu();
+    applyColumnVisibility();
+    changeViewMode();
+    applyMsSubMode();
+    drawTimeline(getDisplayedGridRows());
+    syncVerticalScrollSetup();
+    scrollGanttToToday();
+}, 0);
+</script>
+</body>
+</html>
+"""
+
+html = (
+    html
+    .replace("__ROW_DATA__", json.dumps(row_data, ensure_ascii=False))
+    .replace("__DEFAULT_SETTINGS__", json.dumps(DEFAULT_SETTINGS, ensure_ascii=False))
+    .replace("__LINK_COLUMNS__", json.dumps(link_columns, ensure_ascii=False))
+    .replace("__CSV_MTIME__", csv_mtime)
+)
+
+Path(OUT_FILE).write_text(html, encoding="utf-8")
+print(f"created: {OUT_FILE}")
+webbrowser.open(Path(OUT_FILE).resolve().as_uri())
+
+```
