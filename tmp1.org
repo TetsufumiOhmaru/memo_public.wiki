@@ -11,6 +11,15 @@ from pathlib import Path
 
 import requests
 
+# ===== Settings (edit here) =====
+CSV_FILE = "CheckList.csv"
+OUT_FILE = "CheckList_with_dates.csv"
+CHANGES_FILE = "Jira_Date_Changes.csv"
+JIRA_BASE_URL = ""  # e.g. https://yourcompany.atlassian.net; blank = JIRA_URL env var
+JIRA_EMAIL = ""     # blank = JIRA_EMAIL env var
+TOKEN = ""          # blank = JIRA_TOKEN env var (recommended)
+# ================================
+
 FIELD_NAMES = ('Start date', 'Start date (WBS Gantt-Chart)', 'Due date', 'Finish date (WBS Gantt-Chart)')
 FIELDS = {}  # Resolved from Jira on each run; never assume customfield IDs.
 
@@ -111,9 +120,11 @@ def write_csv(path, headers, rows):
 
 
 def jira_session():
-    base = os.environ['JIRA_URL'].rstrip('/')
-    email = os.environ['JIRA_EMAIL']
-    token = os.environ['JIRA_TOKEN']
+    base = (JIRA_BASE_URL or os.environ.get('JIRA_URL', '')).rstrip('/')
+    email = JIRA_EMAIL or os.environ.get('JIRA_EMAIL', '')
+    token = TOKEN or os.environ.get('JIRA_TOKEN', '')
+    if not (base and email and token):
+        raise ValueError('JIRA_BASE_URL, JIRA_EMAIL, TOKEN を設定するか、環境変数 JIRA_URL/JIRA_EMAIL/JIRA_TOKEN を設定してください')
     s = requests.Session()
     s.auth = (email, token)
     s.headers.update({'Accept': 'application/json', 'Content-Type': 'application/json'})
@@ -206,6 +217,8 @@ def execute(args):
     if not rows:
         print('変更なし。')
         return
+    base, s = jira_session()
+    resolve_fields(base, s)  # Verify mapping BEFORE validating the reviewed CSV
     grouped = {}
     for row in rows:
         key, label, fid = row['Key'].strip(), row['Field'].strip(), row['Field ID'].strip()
@@ -218,8 +231,6 @@ def execute(args):
         if fid in grouped.setdefault(key, {}):
             raise ValueError(f'重複変更: {key}/{label}')
         grouped[key][fid] = (was, new)
-    base, s = jira_session()
-    resolve_fields(base, s)
     failures = 0
     for key, changes in grouped.items():
         try:
@@ -245,9 +256,9 @@ def execute(args):
 
 def main():
     p = argparse.ArgumentParser(description='Jira [MS] dates dry-run and guarded update')
-    p.add_argument('--input', type=Path, default=Path('CheckList.csv'))
-    p.add_argument('--enriched', type=Path, default=Path('CheckList_with_dates.csv'))
-    p.add_argument('--changes', type=Path, default=Path('Jira_Date_Changes.csv'))
+    p.add_argument('--input', type=Path, default=Path(CSV_FILE))
+    p.add_argument('--enriched', type=Path, default=Path(OUT_FILE))
+    p.add_argument('--changes', type=Path, default=Path(CHANGES_FILE))
     p.add_argument('--execute', action='store_true', help='Apply the already reviewed changes CSV; no fresh CSV generation')
     args = p.parse_args()
     if args.execute:
