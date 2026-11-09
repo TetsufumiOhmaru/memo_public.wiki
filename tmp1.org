@@ -1,310 +1,479 @@
-[[https://sam.gov/workspace/contract/opp/e6202881ff8d4b8b8c219622f8f87291/view][SAM.gov]]
-
-** filer_mod.l
-```lisp
-;;hogehoge
-;hoge jump
-(defvar *filer-jump-directory-dialog-template1*
-  '(dialog 0 0 219 135
-    (:caption "jump")
-    (:font 9 "Malgun Gothic Bold")
-    (:control
-     (:listbox list nil #x50b10111 7 7 150 104)
-;     (:static nil "パス(&P):" #x50020000 7 118 22 8)
-     (:edit path nil #x50810080 0 0 0 0)
-     (:button IDOK "OK" #x50010001 0 0 0 0)
-     (:button IDCANCEL "キャンセル" #x50010000 0 0 0 0))))
-
-(define-history-variable *filer-directory-history* nil)
-
-(defun filer-chdir (dir &optional s)
-  (when (filer-set-directory dir s)
-    (filer-reload nil s)
-    (add-history (filer-get-directory s)
-                 '*filer-directory-history*)))
-(defun filer-jump-directory1 ()
-  (multiple-value-bind (result data)
-      (dialog-box *filer-jump-directory-dialog-template1*
-		  `((list ("(カレントディレクトリ)" . ,(default-directory))
-			  ,@*filer-directories*
-			  ,@(mapcar #'(lambda (x) (cons x x))
-				    *filer-directory-history*)
-			))
-		  '((list :column (100) :invalidate (path))
-		    (path :invalidate (list))))
-    (when result
-      (let ((path (string-trim " " (cdr (assoc 'path data)))))
-	(when (zerop (length path))
-	  (setq path (cddr (assoc 'list data))))
-	(and path
-	     (filer-chdir path))))))
-;hoge goto
-(defvar *filer-jump-directory-dialog-template2*
-  '(dialog 0 0 170 35
-    (:caption "go to")
-    (:font 9 "MS UI Gothic")
-    (:control
-     (:static nil "パス(&P):" #x50020000 7 7 22 8)
-     (:edit path nil #x50810080 38 7 119 14)
-     (:button IDOK "OK" #x50010001 0 0 0 0)
-    )))
-
-(defun filer-jump-directory2 ()
-  (multiple-value-bind (result data)
-      (dialog-box *filer-jump-directory-dialog-template2*
-		  `((list ("(カレントディレクトリ)" . ,(default-directory))
-			  ,@*filer-directories*
-;			  ,@(mapcar #'(lambda (x) (cons x x))
-;				    *filer-directory-history*)
-))
-		  '((list :column (100) :invalidate (path))
-		    (path :invalidate (list))))
-    (when result
-      (let ((path (string-trim " " (cdr (assoc 'path data)))))
-	(when (zerop (length path))
-	  (setq path (cddr (assoc 'list data))))
-	(and path
-	     (filer-chdir path))))))
-;hoge history
-(defvar *filer-jump-directory-dialog-template3*
-  '(dialog 0 0 720 400
-    (:caption "history")
-    (:font 9 "MS UI Gothic")
-    (:control
-     (:listbox list nil #x50b10111 7 7 700 380)
-     (:static nil "パス(&P):" #x50020000 0 0 0 0)
-     (:edit path nil #x50810080 0 0 0 0)
-     (:button IDOK "OK" #x50010001 0 0 0 0)
-     (:button IDCANCEL "キャンセル" #x50010000 0 0 0 0))))
-
-(defun filer-jump-directory3 ()
-  (multiple-value-bind (result data)
-      (dialog-box *filer-jump-directory-dialog-template3*
-		  `((list ("(カレントディレクトリ)" . ,(default-directory))
-;			  ,@*filer-directories*
-			  ,@(mapcar #'(lambda (x) (cons x x))
-				    *filer-directory-history*)))
-		  '((list :column (100) :invalidate (path))
-		    (path :invalidate (list))))
-    (when result
-      (let ((path (string-trim " " (cdr (assoc 'path data)))))
-	(when (zerop (length path))
-	  (setq path (cddr (assoc 'list data))))
-	(and path
-	     (filer-chdir path))))))
-;hoge gotoOpen
-(defvar *filer-jump-directory-dialog-template2*
-  '(dialog 0 0 170 35
-    (:caption "open or exec")
-    (:font 9 "MS UI Gothic")
-    (:control
-     (:static nil "パス(&P):" #x50020000 7 7 22 8)
-     (:edit path nil #x50810080 38 7 119 14)
-     (:button IDOK "OK" #x50010001 0 0 0 0)
-    )))
-
-(defun filer-open-or-exec ()
-  (interactive)
-  (setq path0 (map-slash-to-backslash (filer-get-current-file)))
-  (while (string= "\\" (substring path0 -1))
-    (setq path0 (substring path0 0 -1)))
-  (while (string= "." (substring path0 -1))
-    (setq path0 (substring path0 0 -1)))
-  (setq dir0 (map-slash-to-backslash (directory-namestring path0)))
-  (while (string= "\\" (substring dir0 -1))
-    (setq dir0 (substring dir0 0 -1)))
-  (multiple-value-bind (result data)
-      (dialog-box *filer-jump-directory-dialog-template2*
-		  `((list ("(カレントディレクトリ)" . ,(default-directory))
-			  ,@*filer-directories*
-			  ,@(mapcar #'(lambda (x) (cons x x))
-				    *filer-directory-history*)))
-		  '((list :column (100) :invalidate (path))
-		    (path :invalidate (list))))
-    (when result
-      (let ((path (string-trim " " (cdr (assoc 'path data)))))
-	(when (zerop (length path))
-	  (setq path (cddr (assoc 'list data))))
-	(and path
-	     (call-process (concat "openOrExec.bat " dir0 "\\" path))
-	     )))))
-(defun filer-open-file2folder-exec ()
-  (interactive)
-  (setq path0 (map-slash-to-backslash (filer-get-current-file)))
-  (while (string= "\\" (substring path0 -1))
-    (setq path0 (substring path0 0 -1)))
-  (while (string= "." (substring path0 -1))
-    (setq path0 (substring path0 0 -1)))
-  (setq dir0 (map-slash-to-backslash (directory-namestring path0)))
-  (while (string= "\\" (substring dir0 -1))
-    (setq dir0 (substring dir0 0 -1)))
-  (multiple-value-bind (result data)
-      (dialog-box *filer-jump-directory-dialog-template2*
-		  `((list ("(カレントディレクトリ)" . ,(default-directory))
-			  ,@*filer-directories*
-			  ,@(mapcar #'(lambda (x) (cons x x))
-				    *filer-directory-history*)))
-		  '((list :column (100) :invalidate (path))
-		    (path :invalidate (list))))
-    (when result
-      (let ((path (string-trim " " (cdr (assoc 'path data)))))
-	(when (zerop (length path))
-	  (setq path (cddr (assoc 'list data))))
-	(and path
-	     (call-process (concat "openFile2Folder.bat " dir0 "\\" path))
-	     )))))
-;hoge filer name grep f
-(defun filer-search ()
-  (interactive)
-  (setq path0 (map-slash-to-backslash (filer-get-current-file)))
-  (while (string= "\\" (substring path0 -1))
-    (setq path0 (substring path0 0 -1)))
-  (while (string= "." (substring path0 -1))
-    (setq path0 (substring path0 0 -1)))
-  (setq dir0 (map-slash-to-backslash (directory-namestring path0)))
-  (while (string= "\\" (substring dir0 -1))
-    (setq dir0 (substring dir0 0 -1)))
-  (multiple-value-bind (result data)
-      (dialog-box '(dialog 0 0 251 73
-		    (:caption "ファイルの検索")
-		    (:font 9 "MS UI Gothic")
-		    (:control
-		     (:static nil "ファイル名(&F):" #x50020000 7 28 37 8)
-		     (:combobox name nil #x50210042 47 25 143 85)
-		     (:button IDOK "OK" #x50010001 194 7 50 14)
-		     (:button IDCANCEL "キャンセル" #x50010000 194 24 50 14)
-		     (:button ref "参照(&R)..." #x50010000 194 41 50 14)
-		     (:static nil "探す場所(&D):" #x50020000 7 11 39 8)
-		     (:combobox dir nil #x50210002 47 7 143 85)))
-		  (list (cons 'dir *filer-search-directory-history*)
-			(cons 'name *filer-search-pattern-history*)
-			(cons 'dir (filer-get-directory)))
-		  '((ref :related dir :directory-name-dialog (:title "参照"))
-		    (name :non-null "ファイル名を入力して" :enable (IDOK))))
-    (when result
-      (message "検索中...")
-      (let ((pattern (cdr (assoc 'name data)))
-	    (directory (merge-pathnames (cdr (assoc 'dir data))
-					(filer-get-directory))))
-	(add-history directory '*filer-search-directory-history*)
-	(add-history pattern '*filer-search-pattern-history*)
-	(let ((found (directory directory
-				:absolute t :recursive t
-				:wild (split-string pattern #\; t " "))))
-	  (clear-message)
-	  (cond (found
-		 (multiple-value-setq (result data)
-		   (dialog-box '(dialog 0 0 279 204
-				 (:caption "検索結果")
-				 (:font 9 "MS UI Gothic")
-				 (:control
-				  (:listbox list nil #x50b10111 7 7 265 176)
-				  (:button copy "結果をコピー(&C)" #x50010000 168 187 50 14)
-				  (:button IDOK "OK" #x50010001 222 187 50 14)))
-			       (list (cons 'list (mapcar #'list found)))
-			       '((list :column (256)))))
-		 (cond ((eq result 'IDOK)
-			(setq result (car (cdr (assoc 'list data))))
-			(message result)
-			(setq result (concat dir0 "\\" result))
-			(message result)
-			(when result
-			  (cond ((file-directory-p result)
-				 (filer-chdir result))
-				(t
-				 (filer-chdir (directory-namestring result))
-				 (filer-goto-file (file-namestring result))))))
-		       ((eq result 'copy)
-			(copy-to-clipboard (format nil "~{~A~%~}" found)))))
-		(t
-		 (error "~{~A~^, ~}:~%見つかりません" pattern))))))))
-
-;hoge key
-  (define-key filer-keymap #\c-w 'filer-jump-directory1);jump
-  (define-key filer-keymap #\J 'filer-jump-directory2);goto
-  (define-key filer-keymap #\j 'filer-open-file2folder-exec);goto file2folder
-  (define-key filer-keymap #\h 'filer-jump-directory3);history
-  (define-key filer-keymap #\. 'filer-reload)
-  (define-key filer-keymap #\* 'filer-set-path-mask)
-  (define-key filer-keymap #\a 'filer-toggle-mark-files)
-;  (define-key filer-keymap #\a 'filer-modify-attributes)
-;  (define-key filer-keymap #\b 'filer-byte-compile)
-  (define-key filer-keymap #\c 'filer-copy)
-  (define-key filer-keymap #\d 'filer-delete)
-;  (define-key filer-keymap #\e 'filer-extract-archive)
-;  (define-key filer-keymap #\f 'filer-search)
-  (define-key filer-keymap #\f 'filer-search2)
-  (define-key filer-keymap #\g 'filer-search-name)
-;  (define-key filer-keymap #\i 'filer-delete-mask)
-;  (define-key filer-keymap #\c-w 'filer-jump-directory)
-  (define-key filer-keymap #\k 'filer-create-directory)
-;  (define-key filer-keymap #\l 'filer-change-drive)
-  (define-key filer-keymap #\m 'filer-move)
-;  (define-key filer-keymap #\n 'filer-input-file-name)
-;  (define-key filer-keymap #\o 'filer-create-archive)
-  (define-key filer-keymap #\o 'filer-sync-with-primary)
-  (define-key filer-keymap #\O 'filer-sync-with-primary)
-;  (define-key filer-keymap #\p 'filer-sync-with-primary)
-  (define-key filer-keymap #\q 'filer-cancel)
-  (define-key filer-keymap #\r 'filer-rename)
-;  (define-key filer-keymap #\s 'filer-sync-with-secondary)
-;  (define-key filer-keymap #\t 'filer-create-shortcut-to-desktop)
-;  (define-key filer-keymap #\u 'filer-calc-directory-size)
-;  (define-key filer-keymap #\v 'filer-list-archive)
-;  (define-key filer-keymap #\w 'filer-viewer)
-  (define-key filer-keymap #\x 'filer-shell-execute)
-  (define-key filer-keymap #\X 'filer-open-or-exec)
-  (define-key filer-keymap #\y 'filer-create-shortcut)
-  (define-key filer-keymap #\z 'filer-file-property)
-;  (define-key filer-keymap #\^\ 'filer-context-menu)
-  (define-key filer-keymap #\\ 'filer-context-menu)
-  (define-key filer-keymap #\M-< 'filer-goto-bof)
-  (define-key filer-keymap #\M-> 'filer-goto-eof)
+* extract_ait_need_dates.py
 ```
+import calendar
+import json
+import re
+from datetime import datetime
+from pathlib import Path
 
-** openFile2Folder.bat
-```
-set arg0=%*
+import pandas as pd
 
-call :edit_filename "%arg0%"
+INPUT_CSV = "Jira.csv"
+ID_MAP_CSV = "IDtoID.csv"
+SETTINGS_JSON = "data/view/jira_view_settings.json"
+OUTPUT_CSV = "AIT_need_dates.csv"
 
-exit /b
+AIT_SUMMARY_KEYWORD = "AIT need date"
 
-:edit_filename
 
-set arg1=%~1
-set fileDir=%~dp1
-set fileName=%~nx1
-set driveName=%~d1
+def pick_col(df, candidates, default_name):
+    for c in candidates:
+        if c in df.columns:
+            return c
+    df[default_name] = ""
+    return default_name
 
-set exec="C:\Windows\explorer.exe"
 
-%driveName%
-cd "%fileDir%"
-set str=%arg1:/=\%
+def merge_duplicate_columns(df, base_name):
+    cols = [c for c in df.columns if c == base_name or c.startswith(base_name + ".")]
+    if not cols:
+        df[base_name] = ""
+        return base_name
 
-explorer .
-```
-** openOrExec.bat
-```
-set arg0=%*
+    merged = base_name + "_merged"
+    df[merged] = (
+        df[cols]
+        .fillna("")
+        .astype(str)
+        .apply(lambda r: ",".join([x for x in r if x and x.lower() != "nan"]), axis=1)
+    )
+    return merged
 
-call :edit_filename "%arg0%"
 
-exit /b
+def clamp_ymd(year, month, day):
+    month = max(1, min(12, int(month)))
+    last_day = calendar.monthrange(int(year), month)[1]
+    day = max(1, min(last_day, int(day)))
+    return f"{int(year):04d}-{month:02d}-{day:02d}"
 
-:edit_filename
 
-set arg1=%~1
-set fileDir=%~dp1
-set fileName=%~nx1
-set driveName=%~d1
+def normalize_date(x):
+    s = str(x).strip()
+    if not s or s.lower() == "nan":
+        return ""
 
-set exec="C:\Windows\explorer.exe"
+    m = re.match(r"^\d-(\d{2})-(\d{2})-(\d{2})$", s)
+    if m:
+        yy, mm, dd = m.groups()
+        return clamp_ymd(2000 + int(yy), int(mm), int(dd))
 
-%driveName%
-cd "%fileDir%"
-set str=%arg1:/=\%
+    m = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$", s)
+    if m:
+        yyyy, mm, dd = m.groups()
+        return clamp_ymd(int(yyyy), int(mm), int(dd))
 
-explorer "%str%"
+    formats = [
+        "%Y-%m-%d",
+        "%d/%b/%y",
+        "%d/%b/%Y",
+        "%d-%b-%y",
+        "%d-%b-%Y",
+        "%m/%d/%Y",
+        "%Y/%m/%d",
+        "%y-%m-%d",
+    ]
+
+    for fmt in formats:
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+
+    dt = pd.to_datetime(s, errors="coerce")
+    if pd.isna(dt):
+        return ""
+
+    return dt.strftime("%Y-%m-%d")
+
+
+def extract_issue_keys(text):
+    return re.findall(r"\b[A-Z][A-Z0-9_]+-\d+\b", str(text or ""))
+
+
+def split_terms(text):
+    return [
+        x.strip().lower()
+        for x in re.split(r"[,\n]", str(text or ""))
+        if x.strip()
+    ]
+
+
+def load_settings(path):
+    p = Path(path)
+    if not p.exists():
+        print(f"warning: settings file not found: {path}")
+        return {}
+
+    with p.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_id_map(path):
+    p = Path(path)
+    if not p.exists():
+        print(f"warning: ID map file not found: {path}")
+        return {}
+
+    df_map = pd.read_csv(p, encoding="utf-8-sig").fillna("")
+    if df_map.shape[1] < 2:
+        print(f"warning: ID map must have at least 2 columns: {path}")
+        return {}
+
+    col_from = df_map.columns[0]
+    col_to = df_map.columns[1]
+
+    mp = {}
+
+    for _, r in df_map.iterrows():
+        k = str(r[col_from]).strip()
+        v = str(r[col_to]).strip()
+
+        if not k:
+            continue
+
+        if k not in mp:
+            mp[k] = []
+
+        if v and v not in mp[k]:
+            mp[k].append(v)
+
+    return mp
+
+
+def row_matches_column_filter(item, filter_model):
+    if not filter_model:
+        return True
+
+    field_map = {
+        "summary": "summary",
+        "taskSize": "taskSize",
+        "nextMilestone": "nextMilestone",
+        "day2nms": "day2nms",
+        "status": "status",
+        "assignee": "assignee",
+        "start": "start",
+        "end": "end",
+        "labels": "labels",
+        "priority": "priority",
+    }
+
+    for col_id, model in filter_model.items():
+        field = field_map.get(col_id)
+        if not field:
+            continue
+
+        value = str(item.get(field, "")).lower()
+
+        filter_type = model.get("type", "contains")
+        filter_text = str(model.get("filter", "")).lower()
+
+        if filter_type == "contains":
+            if filter_text not in value:
+                return False
+        elif filter_type == "notContains":
+            if filter_text in value:
+                return False
+        elif filter_type == "equals":
+            if value != filter_text:
+                return False
+        elif filter_type == "notEqual":
+            if value == filter_text:
+                return False
+        elif filter_type == "startsWith":
+            if not value.startswith(filter_text):
+                return False
+        elif filter_type == "endsWith":
+            if not value.endswith(filter_text):
+                return False
+        elif filter_type == "blank":
+            if value:
+                return False
+        elif filter_type == "notBlank":
+            if not value:
+                return False
+
+    return True
+
+
+df = pd.read_csv(INPUT_CSV, encoding="utf-8-sig").fillna("")
+
+col_issue_key = pick_col(df, ["Issue key", "Key"], "Issue key")
+col_issue_type = pick_col(df, ["Issue Type", "Issue type", "Type"], "Issue Type")
+col_summary = pick_col(df, ["Summary"], "Summary")
+col_parent = pick_col(df, ["Parent key", "Parent", "Parent Key"], "Parent key")
+col_status = pick_col(df, ["Status"], "Status")
+col_assignee = pick_col(df, ["Assignee"], "Assignee")
+col_labels = merge_duplicate_columns(df, "Labels")
+col_priority = pick_col(df, ["Priority"], "Priority")
+
+col_start_normal = pick_col(
+    df,
+    ["Custom field (Start date)", "Start date", "Start Date"],
+    "Custom field (Start date)",
+)
+
+col_end_normal = pick_col(
+    df,
+    ["Due date", "Due Date", "Custom field (Due date)", "End date"],
+    "Due date",
+)
+
+col_finish_wbs = pick_col(
+    df,
+    ["Custom field (Finish date (WBS Gantt-Chart))"],
+    "Custom field (Finish date (WBS Gantt-Chart))",
+)
+
+col_wbs_inward = merge_duplicate_columns(
+    df,
+    "Inward issue link (Hierarchy link (WBSGantt))",
+)
+
+col_wbs_outward = merge_duplicate_columns(
+    df,
+    "Outward issue link (Hierarchy link (WBSGantt))",
+)
+
+all_keys = set(str(x).strip() for x in df[col_issue_key].tolist() if str(x).strip())
+
+wbs_parent_map = {}
+
+for _, r in df.iterrows():
+    key = str(r[col_issue_key]).strip()
+    if not key:
+        continue
+
+    for child_key in extract_issue_keys(r[col_wbs_outward]):
+        if child_key in all_keys and child_key != key and child_key not in wbs_parent_map:
+            wbs_parent_map[child_key] = key
+
+    for parent_key in extract_issue_keys(r[col_wbs_inward]):
+        if parent_key in all_keys and parent_key != key and key not in wbs_parent_map:
+            wbs_parent_map[key] = parent_key
+
+
+raw_items = {}
+
+for _, r in df.iterrows():
+    key = str(r[col_issue_key]).strip()
+    if not key:
+        continue
+
+    parent = str(r[col_parent]).strip()
+    if not parent:
+        parent = wbs_parent_map.get(key, "")
+
+    start = normalize_date(r[col_start_normal])
+    end = normalize_date(r[col_end_normal]) or normalize_date(r[col_finish_wbs])
+
+    raw_items[key] = {
+        "id": key,
+        "type": str(r[col_issue_type]).strip(),
+        "summary": str(r[col_summary]).strip(),
+        "parent": parent,
+        "status": str(r[col_status]).strip(),
+        "assignee": str(r[col_assignee]).strip(),
+        "labels": str(r[col_labels]).strip(),
+        "priority": str(r[col_priority]).strip(),
+        "start": start,
+        "end": end,
+        "finish": normalize_date(r[col_finish_wbs]) or normalize_date(r[col_end_normal]),
+        "taskSize": "",
+        "nextMilestone": "",
+        "day2nms": "",
+    }
+
+
+children = {k: [] for k in raw_items}
+roots = []
+
+for key, item in raw_items.items():
+    parent = item["parent"]
+    if parent and parent in raw_items and parent != key:
+        children[parent].append(key)
+    else:
+        roots.append(key)
+
+
+type_order = {
+    "Epic": 0,
+    "Story": 1,
+    "Task": 2,
+    "Sub-task": 3,
+    "Subtask": 3,
+}
+
+
+def base_sort_key(k):
+    x = raw_items[k]
+    return (
+        type_order.get(x["type"], 9),
+        x["start"] or x["finish"] or "9999-99-99",
+        x["id"],
+    )
+
+
+for k in children:
+    children[k].sort(key=base_sort_key)
+
+roots.sort(key=base_sort_key)
+
+
+def build_flat_items():
+    rows = []
+
+    def walk(key, level, epic_summary="", story_summary="", subtask_summary=""):
+        item = raw_items[key].copy()
+        t = item["type"]
+
+        if t == "Epic":
+            epic_summary = item["summary"]
+            story_summary = ""
+            subtask_summary = ""
+        elif t == "Story":
+            story_summary = item["summary"]
+            subtask_summary = ""
+        elif t in ["Sub-task", "Subtask"]:
+            subtask_summary = item["summary"]
+
+        item["level"] = level
+        item["hasChildren"] = len(children.get(key, [])) > 0
+        item["epicSummary"] = epic_summary
+        item["storySummary"] = story_summary
+        item["subtaskSummary"] = subtask_summary
+
+        rows.append(item)
+
+        for child in children.get(key, []):
+            walk(child, level + 1, epic_summary, story_summary, subtask_summary)
+
+    for r in roots:
+        walk(r, 0)
+
+    return rows
+
+
+flat_items = build_flat_items()
+by_id = {x["id"]: x for x in flat_items}
+
+settings = load_settings(SETTINGS_JSON)
+
+top_filter = settings.get("topFilter", "")
+include_filter = settings.get("includeFilter", "")
+exclude_filter = settings.get("excludeFilter", "")
+epic_filter = settings.get("epicFilter", "")
+story_filter = settings.get("storyFilter", "")
+subtask_filter = settings.get("subtaskFilter", "")
+column_filter_model = settings.get("columnFilterModel", {})
+
+
+def searchable_text(item):
+    return " ".join(
+        [
+            item.get("id", ""),
+            item.get("type", ""),
+            item.get("summary", ""),
+            item.get("status", ""),
+            item.get("assignee", ""),
+            item.get("labels", ""),
+            item.get("priority", ""),
+            item.get("taskSize", ""),
+            item.get("nextMilestone", ""),
+            item.get("day2nms", ""),
+            item.get("epicSummary", ""),
+            item.get("storySummary", ""),
+            item.get("subtaskSummary", ""),
+        ]
+    ).lower()
+
+
+def contains_text(value, text):
+    if not text:
+        return True
+    return str(value or "").lower().find(str(text).lower()) >= 0
+
+
+def row_matches_settings(item):
+    text = searchable_text(item)
+
+    all_terms = split_terms(top_filter)
+    if all_terms and not all(term in text for term in all_terms):
+        return False
+
+    include_terms = split_terms(include_filter)
+    if include_terms and not any(term in text for term in include_terms):
+        return False
+
+    exclude_terms = split_terms(exclude_filter)
+    if exclude_terms and any(term in text for term in exclude_terms):
+        return False
+
+    if epic_filter and not contains_text(item.get("epicSummary", ""), epic_filter):
+        return False
+
+    if story_filter and not contains_text(item.get("storySummary", ""), story_filter):
+        return False
+
+    if subtask_filter and not contains_text(item.get("subtaskSummary", ""), subtask_filter):
+        return False
+
+    return True
+
+
+visible_parent_keys = {
+    item["id"]
+    for item in flat_items
+    if row_matches_settings(item)
+    and row_matches_column_filter(item, column_filter_model)
+}
+
+id_map = load_id_map(ID_MAP_CSV)
+
+out_rows = []
+
+for item in flat_items:
+    summary = item["summary"]
+
+    if AIT_SUMMARY_KEYWORD.lower() not in summary.lower():
+        continue
+
+    parent_key = item["parent"]
+    if not parent_key:
+        continue
+
+    if parent_key not in visible_parent_keys:
+        continue
+
+    ms_issue_keys = id_map.get(parent_key, [""])
+
+    if not ms_issue_keys:
+        ms_issue_keys = [""]
+
+    for ms_issue_key in ms_issue_keys:
+        out_rows.append(
+            {
+                "MS_issue_key": ms_issue_key,
+                "ait_need_date": item["finish"],
+                "parent_issue_key": parent_key,
+                "ait_issue_key": item["id"],
+                "parent_summary": by_id.get(parent_key, {}).get("summary", ""),
+            }
+        )
+
+out_df = pd.DataFrame(
+    out_rows,
+    columns=[
+        "MS_issue_key",
+        "ait_need_date",
+        "parent_issue_key",
+        "ait_issue_key",
+        "parent_summary",
+    ],
+)
+
+out_df.to_csv(OUTPUT_CSV, index=False, encoding="utf-8-sig")
+
+print(f"created: {OUTPUT_CSV}")
+print(f"rows: {len(out_df)}")
+print(f"settings: {SETTINGS_JSON}")
 ```
