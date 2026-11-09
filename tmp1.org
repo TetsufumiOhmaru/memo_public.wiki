@@ -197,6 +197,8 @@ def prepare(args):
                 for label in FIELDS:
                     was = out[label]
                     is_value = first if label in START_FIELDS else last
+                    if label in START_FIELDS and was and was <= first:
+                        continue  # Keep starts on/before First MS; move later starts back to First MS.
                     if was != is_value:
                         changes.append({'Key': key, 'Field': label, 'Field ID': FIELDS[label],
                                         'Was': was, 'Is': is_value})
@@ -225,6 +227,8 @@ def execute(args):
         if label not in FIELDS or FIELDS[label] != fid or not KEY_RE.fullmatch(key):
             raise ValueError(f'変更CSVに不正なフィールド/Key: {row}')
         was, new = row['Was'].strip(), row['Is'].strip()
+        if label in START_FIELDS and was and new >= was:
+            raise ValueError(f'Start dateは前倒しのみ許可: {key}/{label} (Was={was}, Is={new})')
         if was:
             dt.date.fromisoformat(was)
         dt.date.fromisoformat(new)
