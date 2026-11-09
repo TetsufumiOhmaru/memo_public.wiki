@@ -54,3 +54,36 @@
       ↓
    Start / Due / Assignee等だけ更新
 ```
+* gomi
+```
+「ゴミ箱Epic」はかなりアリ
+削除できないなら、
+Epic: 🗑 ARCHIVE / DO NOT USE
+   ├─ 間違えて作ったStory
+   ├─ 不要になったStory
+   └─ APIテストStory
+みたいなEpicを1個作って、不要StoryをそこへMoveする運用は実用的です。
+ただしSub-taskは直接Epic配下にはできないので、
+🗑 ARCHIVE Epic
+  └─ 🗑 Archived Tasks Story
+       ├─ 不要Sub-task
+       └─ 不要Sub-task
+、不要Issueは可能ならステータスを Cancelled / Won't Do / Closed 等にしておくと、「ゴミ箱にいるけど未完了」として集計に混ざる事故を防げます。
+そしてゴミ箱への移動は手動で十分だと思います。削除もアーカイブもPythonには実装しない。Pythonは基本的に「Create」と「Update」だけ。
+```
+* child child ...
+```
+* Propulsion CDR          → Epic
+** Feed System            → Story
+*** Valve Design          → Sub-task
+**** Valve sizing         → Task（WBS上の子）
+***** Analysis            → Task（さらに子）
+****** Review             → Task（さらに子）
+```
+* interface
+```
+PM：WBS Gantt（構造・全体日程）
+メンバー：Timeline（軽く状況確認）
+あなた：Org（WBS大量編集）＋Excel（優先順位・工数）
+正本：Jira
+```
