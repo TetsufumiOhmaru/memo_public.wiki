@@ -33,3 +33,24 @@
                   JIRA
              Start / Due
 ```
+
+```
+① create_from_org.py     ← 初期構築・タスク追加時だけ
+   CDR.org
+      ↓
+   Epic / Story / Sub-taskを新規作成
+      ↓
+   作ったJIRA Keyを記録
+
+② schedule.py            ← 日常的に何度も実行
+   JIRA → タスク取得
+   OOO.csv
+   工数・実行順
+      ↓
+   schedule_review.csv
+
+③ update_jira.py         ← レビュー後に実行
+   schedule_review.csv
+      ↓
+   Start / Due / Assignee等だけ更新
+```
