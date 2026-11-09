@@ -1,9 +1,15 @@
 ```
-(defun filer-open-or-exec ()
+(in-package "editor")
+
+(defun filer-open-new-xyzzy ()
   (interactive)
-  (let* ((path (map-slash-to-backslash (filer-get-current-file)))
-         (dir (map-slash-to-backslash
-               (directory-namestring path))))
+  (let ((path (filer-get-current-file)))
     (call-process
-     (concat "openOrExec.bat \"" dir "\" \"" path "\""))))
+     (concat "cmd.exe /c start \"\" \"C:\\xyzzy\\xyzzy.exe\" \""
+             (map-slash-to-backslash path)
+             "\""))))
+
+(define-key filer-keymap #\T 'filer-open-new-xyzzy)
+
+(in-package "user")
 ```
