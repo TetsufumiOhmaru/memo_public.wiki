@@ -1893,31 +1893,45 @@ function toggleColumnsMenu() {
 }
 
 function findGridScrollElement() {
-    return document.querySelector("#grid .ag-body-viewport");
+    // AG Grid uses a dedicated vertical scrollbar in some versions.
+    const candidates = [
+        document.querySelector("#grid .ag-body-vertical-scroll-viewport"),
+        document.querySelector("#grid .ag-body-viewport")
+    ].filter(Boolean);
+    return candidates.find(el => el.scrollHeight > el.clientHeight + 1) || candidates[0] || null;
 }
 
 function syncVerticalScrollSetup() {
     setTimeout(() => {
         const ganttArea = document.querySelector("#gantt_area");
         const el = findGridScrollElement();
+        if (!el || !ganttArea) return;
 
-        if (!el || el === gridScrollEl) return;
+        if (el !== gridScrollEl) {
+            gridScrollEl = el;
+            gridScrollEl.addEventListener("scroll", () => {
+                if (syncLock || gridScrollEl !== el) return;
+                syncLock = true;
+                ganttArea.scrollTop = el.scrollTop;
+                syncLock = false;
+            }, {passive: true});
+        }
 
-        gridScrollEl = el;
-
-        gridScrollEl.addEventListener("scroll", () => {
-            if (syncLock) return;
-            syncLock = true;
-            ganttArea.scrollTop = gridScrollEl.scrollTop;
-            syncLock = false;
-        });
-
-        ganttArea.addEventListener("scroll", () => {
-            if (syncLock) return;
-            syncLock = true;
-            if (gridScrollEl) gridScrollEl.scrollTop = ganttArea.scrollTop;
-            syncLock = false;
-        });
+        // Register this listener only once even when the grid is rebuilt.
+        if (!ganttArea.dataset.verticalSyncReady) {
+            ganttArea.dataset.verticalSyncReady = "1";
+            ganttArea.addEventListener("scroll", () => {
+                if (syncLock) return;
+                const gridEl = findGridScrollElement();
+                if (!gridEl) return;
+                gridScrollEl = gridEl;
+                syncLock = true;
+                gridEl.scrollTop = ganttArea.scrollTop;
+                syncLock = false;
+            }, {passive: true});
+        }
+        // Keep the two panes aligned after a redraw or row-height change.
+        ganttArea.scrollTop = el.scrollTop;
     }, 0);
 }
 
