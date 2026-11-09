@@ -1,15 +1,273 @@
 ```
-(in-package "editor")
+;;hogehoge
+;hoge jump
+(defvar *filer-jump-directory-dialog-template1*
+  '(dialog 0 0 219 135
+    (:caption "jump")
+    (:font 9 "Malgun Gothic Bold")
+    (:control
+     (:listbox list nil #x50b10111 7 7 150 104)
+;     (:static nil "パス(&P):" #x50020000 7 118 22 8)
+     (:edit path nil #x50810080 0 0 0 0)
+     (:button IDOK "OK" #x50010001 0 0 0 0)
+     (:button IDCANCEL "キャンセル" #x50010000 0 0 0 0))))
 
-(defun filer-open-new-xyzzy ()
+(define-history-variable *filer-directory-history* nil)
+
+(defun filer-chdir (dir &optional s)
+  (when (filer-set-directory dir s)
+    (filer-reload nil s)
+    (add-history (filer-get-directory s)
+                 '*filer-directory-history*)))
+(defun filer-jump-directory1 ()
+  (multiple-value-bind (result data)
+      (dialog-box *filer-jump-directory-dialog-template1*
+		  `((list ("(カレントディレクトリ)" . ,(default-directory))
+			  ,@*filer-directories*
+;			  ,@(mapcar #'(lambda (x) (cons x x))
+;				    *filer-directory-history*)
+			))
+		  '((list :column (100) :invalidate (path))
+		    (path :invalidate (list))))
+    (when result
+      (let ((path (string-trim " " (cdr (assoc 'path data)))))
+	(when (zerop (length path))
+	  (setq path (cddr (assoc 'list data))))
+	(and path
+	     (filer-chdir path))))))
+;hoge goto
+(defvar *filer-jump-directory-dialog-template2*
+  '(dialog 0 0 170 35
+    (:caption "go to")
+    (:font 9 "MS UI Gothic")
+    (:control
+     (:static nil "パス(&P):" #x50020000 7 7 22 8)
+     (:edit path nil #x50810080 38 7 119 14)
+     (:button IDOK "OK" #x50010001 0 0 0 0)
+    )))
+
+(defun filer-jump-directory2 ()
+  (multiple-value-bind (result data)
+      (dialog-box *filer-jump-directory-dialog-template2*
+		  `((list ("(カレントディレクトリ)" . ,(default-directory))
+			  ,@*filer-directories*
+;			  ,@(mapcar #'(lambda (x) (cons x x))
+;				    *filer-directory-history*)
+))
+		  '((list :column (100) :invalidate (path))
+		    (path :invalidate (list))))
+    (when result
+      (let ((path (string-trim " " (cdr (assoc 'path data)))))
+	(when (zerop (length path))
+	  (setq path (cddr (assoc 'list data))))
+	(and path
+	     (filer-chdir path))))))
+;hoge history
+(defvar *filer-jump-directory-dialog-template3*
+  '(dialog 0 0 720 400
+    (:caption "history")
+    (:font 9 "MS UI Gothic")
+    (:control
+     (:listbox list nil #x50b10111 7 7 700 380)
+     (:static nil "パス(&P):" #x50020000 0 0 0 0)
+     (:edit path nil #x50810080 0 0 0 0)
+     (:button IDOK "OK" #x50010001 0 0 0 0)
+     (:button IDCANCEL "キャンセル" #x50010000 0 0 0 0))))
+
+(defun filer-jump-directory3 ()
+  (multiple-value-bind (result data)
+      (dialog-box *filer-jump-directory-dialog-template3*
+		  `((list ("(カレントディレクトリ)" . ,(default-directory))
+;			  ,@*filer-directories*
+			  ,@(mapcar #'(lambda (x) (cons x x))
+				    *filer-directory-history*)))
+		  '((list :column (100) :invalidate (path))
+		    (path :invalidate (list))))
+    (when result
+      (let ((path (string-trim " " (cdr (assoc 'path data)))))
+	(when (zerop (length path))
+	  (setq path (cddr (assoc 'list data))))
+	(and path
+	     (filer-chdir path))))))
+;hoge gotoOpen
+(defvar *filer-jump-directory-dialog-template2*
+  '(dialog 0 0 170 35
+    (:caption "open or exec")
+    (:font 9 "MS UI Gothic")
+    (:control
+     (:static nil "パス(&P):" #x50020000 7 7 22 8)
+     (:edit path nil #x50810080 38 7 119 14)
+     (:button IDOK "OK" #x50010001 0 0 0 0)
+    )))
+
+(defun filer-open-or-exec ()
+  (interactive)
+  (setq path0 (map-slash-to-backslash (filer-get-current-file)))
+  (while (string= "\\" (substring path0 -1))
+    (setq path0 (substring path0 0 -1)))
+  (while (string= "." (substring path0 -1))
+    (setq path0 (substring path0 0 -1)))
+  (setq dir0 (map-slash-to-backslash (directory-namestring path0)))
+  (while (string= "\\" (substring dir0 -1))
+    (setq dir0 (substring dir0 0 -1)))
+  (multiple-value-bind (result data)
+      (dialog-box *filer-jump-directory-dialog-template2*
+		  `((list ("(カレントディレクトリ)" . ,(default-directory))
+			  ,@*filer-directories*
+			  ,@(mapcar #'(lambda (x) (cons x x))
+				    *filer-directory-history*)))
+		  '((list :column (100) :invalidate (path))
+		    (path :invalidate (list))))
+    (when result
+      (let ((path (string-trim " " (cdr (assoc 'path data)))))
+	(when (zerop (length path))
+	  (setq path (cddr (assoc 'list data))))
+	(and path
+	     (call-process (concat "openOrExec.bat " dir0 "\\" path))
+	     )))))
+(defun filer-open-file2folder-exec ()
+  (interactive)
+  (setq path0 (map-slash-to-backslash (filer-get-current-file)))
+  (while (string= "\\" (substring path0 -1))
+    (setq path0 (substring path0 0 -1)))
+  (while (string= "." (substring path0 -1))
+    (setq path0 (substring path0 0 -1)))
+  (setq dir0 (map-slash-to-backslash (directory-namestring path0)))
+  (while (string= "\\" (substring dir0 -1))
+    (setq dir0 (substring dir0 0 -1)))
+  (multiple-value-bind (result data)
+      (dialog-box *filer-jump-directory-dialog-template2*
+		  `((list ("(カレントディレクトリ)" . ,(default-directory))
+			  ,@*filer-directories*
+			  ,@(mapcar #'(lambda (x) (cons x x))
+				    *filer-directory-history*)))
+		  '((list :column (100) :invalidate (path))
+		    (path :invalidate (list))))
+    (when result
+      (let ((path (string-trim " " (cdr (assoc 'path data)))))
+	(when (zerop (length path))
+	  (setq path (cddr (assoc 'list data))))
+	(and path
+	     (call-process (concat "openFile2Folder.bat " dir0 "\\" path))
+	     )))))
+
+(in-package "editor")
+(defun filer-open-as-text ()
   (interactive)
   (let ((path (filer-get-current-file)))
     (call-process
      (concat "cmd.exe /c start \"\" \"C:\\xyzzy\\xyzzy.exe\" \""
              (map-slash-to-backslash path)
              "\""))))
-
-(define-key filer-keymap #\T 'filer-open-new-xyzzy)
-
+(define-key filer-keymap #\c-t 'filer-open-as-text)
 (in-package "user")
+
+;hoge filer name grep f
+(defun filer-search ()
+  (interactive)
+  (setq path0 (map-slash-to-backslash (filer-get-current-file)))
+  (while (string= "\\" (substring path0 -1))
+    (setq path0 (substring path0 0 -1)))
+  (while (string= "." (substring path0 -1))
+    (setq path0 (substring path0 0 -1)))
+  (setq dir0 (map-slash-to-backslash (directory-namestring path0)))
+  (while (string= "\\" (substring dir0 -1))
+    (setq dir0 (substring dir0 0 -1)))
+  (multiple-value-bind (result data)
+      (dialog-box '(dialog 0 0 251 73
+		    (:caption "ファイルの検索")
+		    (:font 9 "MS UI Gothic")
+		    (:control
+		     (:static nil "ファイル名(&F):" #x50020000 7 28 37 8)
+		     (:combobox name nil #x50210042 47 25 143 85)
+		     (:button IDOK "OK" #x50010001 194 7 50 14)
+		     (:button IDCANCEL "キャンセル" #x50010000 194 24 50 14)
+		     (:button ref "参照(&R)..." #x50010000 194 41 50 14)
+		     (:static nil "探す場所(&D):" #x50020000 7 11 39 8)
+		     (:combobox dir nil #x50210002 47 7 143 85)))
+		  (list (cons 'dir *filer-search-directory-history*)
+			(cons 'name *filer-search-pattern-history*)
+			(cons 'dir (filer-get-directory)))
+		  '((ref :related dir :directory-name-dialog (:title "参照"))
+		    (name :non-null "ファイル名を入力して" :enable (IDOK))))
+    (when result
+      (message "検索中...")
+      (let ((pattern (cdr (assoc 'name data)))
+	    (directory (merge-pathnames (cdr (assoc 'dir data))
+					(filer-get-directory))))
+	(add-history directory '*filer-search-directory-history*)
+	(add-history pattern '*filer-search-pattern-history*)
+	(let ((found (directory directory
+				:absolute t :recursive t
+				:wild (split-string pattern #\; t " "))))
+	  (clear-message)
+	  (cond (found
+		 (multiple-value-setq (result data)
+		   (dialog-box '(dialog 0 0 279 204
+				 (:caption "検索結果")
+				 (:font 9 "MS UI Gothic")
+				 (:control
+				  (:listbox list nil #x50b10111 7 7 265 176)
+				  (:button copy "結果をコピー(&C)" #x50010000 168 187 50 14)
+				  (:button IDOK "OK" #x50010001 222 187 50 14)))
+			       (list (cons 'list (mapcar #'list found)))
+			       '((list :column (256)))))
+		 (cond ((eq result 'IDOK)
+			(setq result (car (cdr (assoc 'list data))))
+			(message result)
+			(setq result (concat dir0 "\\" result))
+			(message result)
+			(when result
+			  (cond ((file-directory-p result)
+				 (filer-chdir result))
+				(t
+				 (filer-chdir (directory-namestring result))
+				 (filer-goto-file (file-namestring result))))))
+		       ((eq result 'copy)
+			(copy-to-clipboard (format nil "~{~A~%~}" found)))))
+		(t
+		 (error "~{~A~^, ~}:~%見つかりません" pattern))))))))
+
+;hoge key
+  (define-key filer-keymap #\c-w 'filer-jump-directory1);jump
+  (define-key filer-keymap #\J 'filer-jump-directory2);goto
+  (define-key filer-keymap #\j 'filer-open-file2folder-exec);goto file2folder
+  (define-key filer-keymap #\h 'filer-jump-directory3);history
+  (define-key filer-keymap #\c-t 'filer-open-as-text)
+  (define-key filer-keymap #\. 'filer-reload)
+  (define-key filer-keymap #\* 'filer-set-path-mask)
+  (define-key filer-keymap #\a 'filer-toggle-mark-files)
+;  (define-key filer-keymap #\a 'filer-modify-attributes)
+;  (define-key filer-keymap #\b 'filer-byte-compile)
+  (define-key filer-keymap #\c 'filer-copy)
+  (define-key filer-keymap #\d 'filer-delete)
+;  (define-key filer-keymap #\e 'filer-extract-archive)
+;  (define-key filer-keymap #\f 'filer-search)
+  (define-key filer-keymap #\f 'filer-search2)
+  (define-key filer-keymap #\g 'filer-search-name)
+;  (define-key filer-keymap #\i 'filer-delete-mask)
+;  (define-key filer-keymap #\c-w 'filer-jump-directory)
+  (define-key filer-keymap #\k 'filer-create-directory)
+;  (define-key filer-keymap #\l 'filer-change-drive)
+  (define-key filer-keymap #\m 'filer-move)
+;  (define-key filer-keymap #\n 'filer-input-file-name)
+;  (define-key filer-keymap #\o 'filer-create-archive)
+  (define-key filer-keymap #\o 'filer-sync-with-primary)
+  (define-key filer-keymap #\O 'filer-sync-with-primary)
+;  (define-key filer-keymap #\p 'filer-sync-with-primary)
+  (define-key filer-keymap #\q 'filer-cancel)
+  (define-key filer-keymap #\r 'filer-rename)
+;  (define-key filer-keymap #\s 'filer-sync-with-secondary)
+;  (define-key filer-keymap #\t 'filer-create-shortcut-to-desktop)
+;  (define-key filer-keymap #\u 'filer-calc-directory-size)
+;  (define-key filer-keymap #\v 'filer-list-archive)
+;  (define-key filer-keymap #\w 'filer-viewer)
+  (define-key filer-keymap #\x 'filer-shell-execute)
+  (define-key filer-keymap #\X 'filer-open-or-exec)
+  (define-key filer-keymap #\y 'filer-create-shortcut)
+  (define-key filer-keymap #\z 'filer-file-property)
+;  (define-key filer-keymap #\^\ 'filer-context-menu)
+  (define-key filer-keymap #\\ 'filer-context-menu)
+  (define-key filer-keymap #\M-< 'filer-goto-bof)
+  (define-key filer-keymap #\M-> 'filer-goto-eof)
 ```
