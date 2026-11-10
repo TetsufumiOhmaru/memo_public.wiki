@@ -2,6 +2,7 @@
 #!/usr/bin/env python3
 """Jira Description top-level [MS] -> date comparison CSV -> guarded update."""
 import argparse
+import calendar
 import csv
 import datetime as dt
 import os
@@ -25,7 +26,7 @@ FIELDS = {}  # Resolved from Jira on each run; never assume customfield IDs.
 
 START_FIELDS = {'Start date', 'Start date (WBS Gantt-Chart)'}
 MS_RE = re.compile(r'\[MS\]', re.I)
-DATE_RE = re.compile(r'(?<!\d)(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])(?!\d)')
+DATE_RE = re.compile(r'^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$')
 KEY_RE = re.compile(r'^[A-Z][A-Z0-9_]*-\d+$', re.I)
 
 
@@ -67,6 +68,21 @@ def description_lines(description):
     return lines
 
 
+def parse_ms_date(value):
+    """Accept one/two digit months/days and clamp excessive days to month end."""
+    match = DATE_RE.fullmatch(value.strip())
+    if not match:
+        raise ValueError(f'日付形式が不正: {value!r}')
+    year, month, day = map(int, match.groups())
+    if not 1 <= month <= 12 or day < 1:
+        raise ValueError(f'月または日が不正: {value!r}')
+    last_day = calendar.monthrange(year, month)[1]
+    if day > last_day:
+        print(f'WARNING: MS date {value!r} -> {year:04d}-{month:02d}-{last_day:02d} (月末補正)', file=sys.stderr)
+        day = last_day
+    return dt.date(year, month, day).isoformat()
+
+
 def parse_ms(description):
     """Use the first/last dated non-indented entries inside a [MS]...[/MS] block."""
     found = []
@@ -87,9 +103,9 @@ def parse_ms(description):
             continue
         date_text = parts[1].strip()
         try:
-            date = dt.date.fromisoformat(date_text).isoformat()
-        except ValueError:
-            continue
+            date = parse_ms_date(date_text)
+        except ValueError as exc:
+            raise ValueError(f'MS項目 {parts[0].strip()!r}: {exc}') from exc
         found.append(date)
     if not found:
         raise ValueError('[MS]ブロック内にインデントなしの NAME|YYYY-MM-DD|STATUS がありません')
