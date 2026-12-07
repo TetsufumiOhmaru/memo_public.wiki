@@ -1,296 +1,71 @@
 ```
-#!/usr/bin/env python3
-"""Jira Description top-level [MS] -> date comparison CSV -> guarded update."""
-import argparse
-import calendar
 import csv
-import datetime as dt
-import os
 import re
-import sys
 from pathlib import Path
 
-import requests
+# ===== Settings =====
+CSV_FILE = "JiraExport.csv"
+OUT_DIR = "MemberTasks"
 
-# ===== Settings (edit here) =====
-CSV_FILE = "CheckList.csv"
-OUT_FILE = "CheckList_with_dates.csv"
-CHANGES_FILE = "Jira_Date_Changes.csv"
-JIRA_BASE_URL = ""  # e.g. https://yourcompany.atlassian.net; blank = JIRA_URL env var
-JIRA_EMAIL = ""     # blank = JIRA_EMAIL env var
-TOKEN = ""          # blank = JIRA_TOKEN env var (recommended)
-# ================================
+ASSIGNEE_COL = "Assignee"
+SUMMARY_COL = "Summary"
+KEY_COL = "Issue key"
+PARENT_COL = "Parent key"
+DUE_COL = "Due date"
 
-FIELD_NAMES = ('Start date', 'Start date (WBS Gantt-Chart)', 'Due date', 'Finish date (WBS Gantt-Chart)')
-FIELDS = {}  # Resolved from Jira on each run; never assume customfield IDs.
+EXCLUDE_STATUS = ["Done", "Closed", "Cancelled"]
+# ====================
 
-START_FIELDS = {'Start date', 'Start date (WBS Gantt-Chart)'}
-MS_RE = re.compile(r'\[MS\]', re.I)
-DATE_RE = re.compile(r'^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$')
-KEY_RE = re.compile(r'^[A-Z][A-Z0-9_]*-\d+$', re.I)
+out_dir = Path(OUT_DIR)
+out_dir.mkdir(parents=True, exist_ok=True)
 
+members = {}
 
-def plain(node):
-    if isinstance(node, str):
-        return node
-    if isinstance(node, list):
-        return ''.join(plain(x) for x in node)
-    if not isinstance(node, dict):
-        return ''
-    if node.get('type') == 'hardBreak':
-        return '\n'
-    return (node.get('text') or '') + plain(node.get('content', []))
+with open(CSV_FILE, encoding="utf-8-sig", newline="") as f:
+    reader = csv.DictReader(f)
 
+    for row in reader:
 
-def description_lines(description):
-    """Extract text lines from Jira ADF while preserving leading whitespace."""
-    if isinstance(description, str):
-        return description.splitlines()
-    if not isinstance(description, dict):
-        return []
-    lines = []
-    def walk(node, depth=0):
-        if isinstance(node, list):
-            for child in node:
-                walk(child, depth)
-            return
-        if not isinstance(node, dict):
-            return
-        typ = node.get('type')
-        if typ in ('paragraph', 'heading', 'codeBlock'):
-            value = plain(node)
-            lines.extend(('    ' * depth) + line for line in value.splitlines())
-        elif typ == 'listItem':
-            walk(node.get('content', []), depth + 1)
-        else:
-            walk(node.get('content', []), depth)
-    walk(description.get('content', []))
-    return lines
-
-
-def parse_ms_date(value):
-    """Accept one/two digit months/days and clamp excessive days to month end."""
-    match = DATE_RE.fullmatch(value.strip())
-    if not match:
-        raise ValueError(f'日付形式が不正: {value!r}')
-    year, month, day = map(int, match.groups())
-    if not 1 <= month <= 12 or day < 1:
-        raise ValueError(f'月または日が不正: {value!r}')
-    last_day = calendar.monthrange(year, month)[1]
-    if day > last_day:
-        print(f'WARNING: MS date {value!r} -> {year:04d}-{month:02d}-{last_day:02d} (月末補正)', file=sys.stderr)
-        day = last_day
-    return dt.date(year, month, day).isoformat()
-
-
-def parse_ms(description):
-    """Use the first/last dated non-indented entries inside a [MS]...[/MS] block."""
-    found = []
-    inside = False
-    for line in description_lines(description):
-        stripped = line.strip()
-        if stripped.upper() == '[MS]':
-            inside = True
+        # 完了済みタスクを除外
+        status = row.get("Status", "").strip()
+        if status in EXCLUDE_STATUS:
             continue
-        if stripped.upper() == '[/MS]':
-            inside = False
-            continue
-        if not inside or not stripped or line[0].isspace():
-            continue
-        # e.g. PO|2026-05-01|done (indented subMS is excluded)
-        parts = stripped.split('|')
-        if len(parts) < 2 or not parts[0].strip():
-            continue
-        date_text = parts[1].strip()
-        try:
-            date = parse_ms_date(date_text)
-        except ValueError as exc:
-            raise ValueError(f'MS項目 {parts[0].strip()!r}: {exc}') from exc
-        found.append(date)
-    if not found:
-        raise ValueError('[MS]ブロック内にインデントなしの NAME|YYYY-MM-DD|STATUS がありません')
-    return found[0], found[-1], len(found)
 
+        # 担当者名
+        member = row.get(ASSIGNEE_COL, "").strip()
 
-def normalize_date(value):
-    if not value:
-        return ''
-    if isinstance(value, str):
-        return value[:10]
-    raise ValueError(f'予期しない日付フィールド値: {value!r}')
+        if not member:
+            member = "Unassigned"
 
+        task = {
+            "Tasks order": "",
+            "Summary": row.get(SUMMARY_COL, ""),
+            "Remaining WorkLoad[days](Without Holidays)": "",
+            "key": row.get(KEY_COL, ""),
+            "Parent key": row.get(PARENT_COL, ""),
+            "Due(optional)": row.get(DUE_COL, ""),
+            "Start(auto)": "",
+            "Finish(auto)": "",
+        }
 
-def read_csv(path):
-    with path.open('r', encoding='utf-8-sig', newline='') as f:
-        reader = csv.DictReader(f)
-        if not reader.fieldnames:
-            raise ValueError('CSVにヘッダーがありません')
-        return reader.fieldnames, list(reader)
+        members.setdefault(member, []).append(task)
 
+# メンバー別CSV出力
+for member, tasks in members.items():
 
-def write_csv(path, headers, rows):
-    with path.open('w', encoding='utf-8-sig', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=headers, extrasaction='ignore')
+    # Windowsで使用できないファイル名文字を置換
+    filename = re.sub(r'[<>:"/\\|?*]', "_", member)
+
+    path = out_dir / f"{filename}.csv"
+
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(
+            f, fieldnames=list(tasks[0].keys())
+        )
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(tasks)
 
+    print(f"{path}: {len(tasks)} tasks")
 
-def jira_session():
-    base = (JIRA_BASE_URL or os.environ.get('JIRA_URL', '')).rstrip('/')
-    email = JIRA_EMAIL or os.environ.get('JIRA_EMAIL', '')
-    token = TOKEN or os.environ.get('JIRA_TOKEN', '')
-    if not (base and email and token):
-        raise ValueError('JIRA_BASE_URL, JIRA_EMAIL, TOKEN を設定するか、環境変数 JIRA_URL/JIRA_EMAIL/JIRA_TOKEN を設定してください')
-    s = requests.Session()
-    s.auth = (email, token)
-    s.headers.update({'Accept': 'application/json', 'Content-Type': 'application/json'})
-    return base, s
-
-
-def resolve_fields(base, s):
-    r = s.get(f'{base}/rest/api/3/field', timeout=30)
-    r.raise_for_status()
-    all_fields = r.json()
-    result = {}
-    for name in FIELD_NAMES:
-        matches = [f for f in all_fields if f.get('name') == name]
-        if name == 'Due date':
-            matches = [f for f in matches if f.get('id') == 'duedate']
-        if len(matches) != 1:
-            raise ValueError(f'Field {name!r}: expected exactly one match, found {len(matches)}. '
-                             'Check Jira field names and duplicate custom fields.')
-        result[name] = matches[0]['id']
-    FIELDS.clear()
-    FIELDS.update(result)
-    print('Jira field mapping (verified via API):')
-    for name, fid in FIELDS.items():
-        print(f'  {name}: {fid}')
-
-
-def check_editable(base, s, key, field_ids):
-    r = s.get(f'{base}/rest/api/3/issue/{key}/editmeta', timeout=30)
-    r.raise_for_status()
-    editable = r.json().get('fields', {})
-    missing = [fid for fid in field_ids if fid not in editable]
-    if missing:
-        raise ValueError(f'Fields not editable for {key}: {missing}')
-
-
-def get_issue(base, s, key):
-    fields = ['description', 'summary', *FIELDS.values()]
-    r = s.get(f'{base}/rest/api/3/issue/{key}', params={'fields': ','.join(fields)}, timeout=30)
-    r.raise_for_status()
-    return r.json()['fields']
-
-
-def prepare(args):
-    headers, rows = read_csv(args.input)
-    key_col = next((h for h in headers if h.strip().lower() in ('key', 'issuekey', 'issue key', 'issue_key')), None)
-    if not key_col:
-        raise ValueError('Key列が必要です（Key / IssueKey / Issue Key）')
-    base, s = jira_session()
-    resolve_fields(base, s)
-    enriched, changes, seen = [], [], set()
-    extra = ['First MS', 'Last MS', 'MS Count', *FIELDS.keys(), 'Fetch Status']
-    output_headers = [h for h in dict.fromkeys(headers + extra) if h.strip().lower() != 'summary'] + ['Summary']
-    for idx, row in enumerate(rows, 2):
-        key = (row.get(key_col) or '').strip().upper()
-        out = dict(row)
-        out.update({h: '' for h in extra})
-        out['Summary'] = ''
-        if not key:
-            out['Fetch Status'] = 'SKIP: empty key'
-        elif not KEY_RE.fullmatch(key):
-            out['Fetch Status'] = 'ERROR: invalid issue key'
-        elif key in seen:
-            out['Fetch Status'] = 'SKIP: duplicate key'
-        else:
-            seen.add(key)
-            try:
-                data = get_issue(base, s, key)
-                out['Summary'] = data.get('summary') or ''
-                for label, fid in FIELDS.items():
-                    out[label] = normalize_date(data.get(fid))
-                first, last, count = parse_ms(data.get('description'))
-                out.update({'First MS': first, 'Last MS': last, 'MS Count': count, 'Fetch Status': 'OK'})
-                for label in FIELDS:
-                    was = out[label]
-                    is_value = first if label in START_FIELDS else last
-                    if label in START_FIELDS and was and was <= first:
-                        continue  # Keep starts on/before First MS; move later starts back to First MS.
-                    if was != is_value:
-                        changes.append({'Key': key, 'Field': label, 'Field ID': FIELDS[label],
-                                        'Was': was, 'Is': is_value, 'Summary': out['Summary']})
-                print(f'{key}: MS {first} -> {last}; changes={sum(c["Key"] == key for c in changes)}')
-            except (requests.RequestException, ValueError) as exc:
-                out['Fetch Status'] = f'ERROR: {str(exc)[:250]}'
-                print(f'{key}: {out["Fetch Status"]}', file=sys.stderr)
-        enriched.append(out)
-    write_csv(args.enriched, output_headers, enriched)
-    write_csv(args.changes, ['Key', 'Field', 'Field ID', 'Was', 'Is', 'Summary'], changes)
-    print(f'\nSaved: {args.enriched} ({len(enriched)} rows)')
-    print(f'Saved: {args.changes} ({len(changes)} changed fields)')
-    print('Jiraは更新していません。')
-
-
-def execute(args):
-    _, rows = read_csv(args.changes)
-    if not rows:
-        print('変更なし。')
-        return
-    base, s = jira_session()
-    resolve_fields(base, s)  # Verify mapping BEFORE validating the reviewed CSV
-    grouped = {}
-    for row in rows:
-        key, label, fid = row['Key'].strip(), row['Field'].strip(), row['Field ID'].strip()
-        if label not in FIELDS or FIELDS[label] != fid or not KEY_RE.fullmatch(key):
-            raise ValueError(f'変更CSVに不正なフィールド/Key: {row}')
-        was, new = row['Was'].strip(), row['Is'].strip()
-        if label in START_FIELDS and was and new >= was:
-            raise ValueError(f'Start dateは前倒しのみ許可: {key}/{label} (Was={was}, Is={new})')
-        if was:
-            dt.date.fromisoformat(was)
-        dt.date.fromisoformat(new)
-        if fid in grouped.setdefault(key, {}):
-            raise ValueError(f'重複変更: {key}/{label}')
-        grouped[key][fid] = (was, new)
-    failures = 0
-    for key, changes in grouped.items():
-        try:
-            current = get_issue(base, s, key)
-            stale = [(fid, was, normalize_date(current.get(fid)))
-                     for fid, (was, _) in changes.items()
-                     if normalize_date(current.get(fid)) != was]
-            if stale:
-                print(f'SKIP {key}: WasとJira現在値が一致しません: {stale}', file=sys.stderr)
-                failures += 1
-                continue
-            check_editable(base, s, key, changes.keys())
-            payload = {'fields': {fid: new for fid, (_, new) in changes.items()}}
-            r = s.put(f'{base}/rest/api/3/issue/{key}', json=payload, timeout=30)
-            r.raise_for_status()
-            print(f'UPDATED {key}: {len(changes)} fields')
-        except (requests.RequestException, ValueError) as exc:
-            failures += 1
-            print(f'FAILED {key}: {exc}', file=sys.stderr)
-    if failures:
-        sys.exit(f'{failures} issue(s) skipped/failed. Other issues may have been updated.')
-
-
-def main():
-    p = argparse.ArgumentParser(description='Jira [MS] dates dry-run and guarded update')
-    p.add_argument('--input', type=Path, default=Path(CSV_FILE))
-    p.add_argument('--enriched', type=Path, default=Path(OUT_FILE))
-    p.add_argument('--changes', type=Path, default=Path(CHANGES_FILE))
-    p.add_argument('--execute', action='store_true', help='Apply the already reviewed changes CSV; no fresh CSV generation')
-    args = p.parse_args()
-    if args.execute:
-        execute(args)
-    else:
-        prepare(args)
-
-
-if __name__ == '__main__':
-    main()
-
+print("Completed.")
 ```
