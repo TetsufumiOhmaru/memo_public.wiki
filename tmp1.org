@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 # ===== Settings =====
+
 CSV_FILE = "JiraExport.csv"
 OUT_DIR = "MemberTasks"
 
@@ -12,45 +13,108 @@ SUMMARY_COL = "Summary"
 KEY_COL = "Issue key"
 PARENT_COL = "Parent key"
 DUE_COL = "Due date"
+STATUS_COL = "Status"
 
 EXCLUDE_STATUS = ["Done", "Closed", "Cancelled"]
+
+HIERARCHY_SEPARATOR = ">"
+
 # ====================
 
+
+# 出力フォルダ作成
 out_dir = Path(OUT_DIR)
 out_dir.mkdir(parents=True, exist_ok=True)
 
+
+# Jira Export CSV読み込み
+with open(CSV_FILE, encoding="utf-8-sig", newline="") as f:
+    rows = list(csv.DictReader(f))
+
+
+# Issue keyを使って全Issueを辞書化
+# 完了済みIssueも階層検索のために保持する
+issues = {
+    row[KEY_COL].strip(): row
+    for row in rows
+    if row.get(KEY_COL, "").strip()
+}
+
+
+# Summaryの階層構造を取得
+def get_hierarchy(key):
+
+    hierarchy = []
+    visited = set()
+
+    while key:
+
+        # 循環参照防止
+        if key in visited:
+            hierarchy.append("[Circular]")
+            break
+
+        visited.add(key)
+
+        # 親IssueがCSVに存在しない場合
+        if key not in issues:
+            hierarchy.append("[Unknown Parent]")
+            break
+
+        row = issues[key]
+
+        # Issue keyではなくSummaryを取得
+        summary = row.get(SUMMARY_COL, "").strip()
+        hierarchy.append(summary or "[No Summary]")
+
+        # 親Issueへ移動
+        key = row.get(PARENT_COL, "").strip()
+
+    # 最上位の親Issueから順に連結
+    hierarchy.reverse()
+
+    return HIERARCHY_SEPARATOR.join(hierarchy)
+
+
+# 担当者別にタスクを分類
 members = {}
 
-with open(CSV_FILE, encoding="utf-8-sig", newline="") as f:
-    reader = csv.DictReader(f)
+for row in rows:
 
-    for row in reader:
+    key = row.get(KEY_COL, "").strip()
 
-        # 完了済みタスクを除外
-        status = row.get("Status", "").strip()
-        if status in EXCLUDE_STATUS:
-            continue
+    if not key:
+        continue
 
-        # 担当者名
-        member = row.get(ASSIGNEE_COL, "").strip()
+    # 完了済みタスクを除外
+    status = row.get(STATUS_COL, "").strip()
 
-        if not member:
-            member = "Unassigned"
+    if status in EXCLUDE_STATUS:
+        continue
 
-        task = {
-            "Tasks order": "",
-            "Summary": row.get(SUMMARY_COL, ""),
-            "Remaining WorkLoad[days](Without Holidays)": "",
-            "key": row.get(KEY_COL, ""),
-            "Parent key": row.get(PARENT_COL, ""),
-            "Due(optional)": row.get(DUE_COL, ""),
-            "Start(auto)": "",
-            "Finish(auto)": "",
-        }
+    # 担当者名取得
+    member = row.get(ASSIGNEE_COL, "").strip()
 
-        members.setdefault(member, []).append(task)
+    if not member:
+        member = "Unassigned"
 
-# メンバー別CSV出力
+    # 出力データ作成
+    task = {
+        "Tasks order": "",
+        "Summary": row.get(SUMMARY_COL, ""),
+        "Remaining WorkLoad[days](Without Holidays)": "",
+        "key": key,
+        "Parent key": row.get(PARENT_COL, ""),
+        "Due(optional)": row.get(DUE_COL, ""),
+        "Start(auto)": "",
+        "Finish(auto)": "",
+        "Hierarchy": get_hierarchy(key),
+    }
+
+    members.setdefault(member, []).append(task)
+
+
+# 担当者別CSV出力
 for member, tasks in members.items():
 
     # Windowsで使用できないファイル名文字を置換
@@ -59,13 +123,20 @@ for member, tasks in members.items():
     path = out_dir / f"{filename}.csv"
 
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
+
         writer = csv.DictWriter(
-            f, fieldnames=list(tasks[0].keys())
+            f,
+            fieldnames=list(tasks[0].keys())
         )
+
         writer.writeheader()
         writer.writerows(tasks)
 
     print(f"{path}: {len(tasks)} tasks")
 
+
+print()
+print(f"Total members: {len(members)}")
+print(f"Total tasks: {sum(len(t) for t in members.values())}")
 print("Completed.")
 ```
