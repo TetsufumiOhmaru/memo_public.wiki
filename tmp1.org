@@ -1,4 +1,5 @@
 ```
+
 import csv
 import re
 import textwrap
@@ -16,7 +17,7 @@ EXCLUDE_STATUS = {'Done', 'Closed', 'Cancelled'}
 # ====================
 
 HEADERS = ['Tasks order', 'Summary', 'Remaining WorkLoad[days](Without Holidays)',
-           'key', 'Parent key', 'Due(optional)', 'Start(auto)', 'Finish(auto)']
+           'key', 'Due(optional)', 'Start(auto)', 'Finish(auto)']
 
 
 def main():
@@ -38,6 +39,7 @@ def main():
         return (row.get(col) or '').strip()
 
     excluded = {s.casefold() for s in EXCLUDE_STATUS}
+
     def done(row):
         return value(row, 'Status').casefold() in excluded
 
@@ -53,10 +55,10 @@ def main():
                 break
             visited.add(key)
             if key not in issues:
-                names.append('[Unknown Parent]')
+                names.append(f'{key} : [Unknown Parent]')
                 break
             row = issues[key]
-            names.append(value(row, 'Summary') or '[No Summary]')
+            names.append(f"{key} : {value(row, 'Summary') or '[No Summary]'}")
             key = value(row, 'Parent key')
         names.reverse()
         return '\n'.join(('    ' * (i-1) + '└─ ' if i else '') + name
@@ -93,6 +95,7 @@ def main():
     out = Path(OUT_DIR)
     out.mkdir(parents=True, exist_ok=True)
     used = set()
+
     for member, tasks in members.items():
         filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', member).strip(' .') or 'Member'
         if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', filename, re.I):
@@ -103,34 +106,42 @@ def main():
             filename = f'{base}_{i}'
             i += 1
         used.add(filename.casefold())
+
         wb = Workbook()
         ws = wb.active
         ws.title = 'tasks'
         ws.append(HEADERS)
+
         for key, row in tasks:
-            parent = value(row, 'Parent key')
-            ws.append([None, value(row, 'Summary'), None, key, parent or None,
+            ws.append([None, value(row, 'Summary'), None, key,
                        value(row, 'Due date') or None, None, None])
             n = ws.max_row
+
             # Force imported text to remain literal, not Excel formulas.
             for cell in ws[n]:
                 if isinstance(cell.value, str):
                     cell.data_type = 's'
+
             note(ws.cell(n, 2), row.get('Description') or '', 'Description', 650)
             link(ws.cell(n, 4), key)
-            link(ws.cell(n, 5), parent)
+
         for cell in ws[1]:
             cell.font = Font(bold=True, color='FFFFFF')
             cell.fill = PatternFill('solid', fgColor='305496')
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
         ws.row_dimensions[1].height = 45
-        for col, width in zip('ABCDEFGH', [14, 55, 24, 16, 16, 18, 18, 18]):
+
+        for col, width in zip('ABCDEFG', [14, 55, 24, 16, 18, 18, 18]):
             ws.column_dimensions[col].width = width
+
         ws.freeze_panes = 'A2'
         ws.auto_filter.ref = ws.dimensions
+
         path = out / (filename + '.xlsx')
         wb.save(path)
         print(f'{path}: {len(tasks)} tasks')
+
     print('Completed.')
 
 
