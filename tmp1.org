@@ -2,11 +2,20 @@
 import csv
 import re
 from pathlib import Path
+from collections import defaultdict
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+
 
 # ===== Settings =====
 
-CSV_FILE = "JiraExport.csv"
+CSV_FILE = "Jira.csv"
 OUT_DIR = "MemberTasks"
+
+ROOT_URL = "https://your-company.atlassian.net"
+
+SHEET_NAME = "tasks"
 
 ASSIGNEE_COL = "Assignee"
 SUMMARY_COL = "Summary"
@@ -22,23 +31,66 @@ HIERARCHY_SEPARATOR = ">"
 # ====================
 
 
+HEADERS = [
+    "Tasks order",
+    "Summary",
+    "Remaining WorkLoad[days](Without Holidays)",
+    "key",
+    "Parent key",
+    "Due(optional)",
+    "Start(auto)",
+    "Finish(auto)",
+    "Hierarchy",
+]
+
+
 # 出力フォルダ作成
 out_dir = Path(OUT_DIR)
 out_dir.mkdir(parents=True, exist_ok=True)
 
 
-# Jira Export CSV読み込み
+# Jira CSV読み込み
 with open(CSV_FILE, encoding="utf-8-sig", newline="") as f:
-    rows = list(csv.DictReader(f))
+    reader = csv.DictReader(f)
+
+    required_cols = [
+        KEY_COL,
+        PARENT_COL,
+        SUMMARY_COL,
+        ASSIGNEE_COL,
+        STATUS_COL,
+    ]
+
+    missing_cols = [
+        col for col in required_cols
+        if col not in reader.fieldnames
+    ]
+
+    if missing_cols:
+        raise ValueError(f"Missing columns: {missing_cols}")
+
+    rows = list(reader)
 
 
-# Issue keyを使って全Issueを辞書化
-# 完了済みIssueも階層検索のために保持する
+# 全Issueを辞書化
 issues = {
     row[KEY_COL].strip(): row
     for row in rows
     if row.get(KEY_COL, "").strip()
 }
+
+
+# Assignee取得
+def get_assignee(row):
+    return row.get(ASSIGNEE_COL, "").strip()
+
+
+# 完了済みか確認
+def is_completed(row):
+    status = row.get(STATUS_COL, "").strip()
+    return status.casefold() in {
+        s.casefold() for s in EXCLUDE_STATUS
+    }
 
 
 # Summaryの階層構造を取得
@@ -49,88 +101,186 @@ def get_hierarchy(key):
 
     while key:
 
-        # 循環参照防止
         if key in visited:
             hierarchy.append("[Circular]")
             break
 
         visited.add(key)
 
-        # 親IssueがCSVに存在しない場合
         if key not in issues:
             hierarchy.append("[Unknown Parent]")
             break
 
         row = issues[key]
 
-        # Issue keyではなくSummaryを取得
         summary = row.get(SUMMARY_COL, "").strip()
         hierarchy.append(summary or "[No Summary]")
 
-        # 親Issueへ移動
         key = row.get(PARENT_COL, "").strip()
 
-    # 最上位の親Issueから順に連結
-    hierarchy.reverse()
+    return HIERARCHY_SEPARATOR.join(reversed(hierarchy))
 
-    return HIERARCHY_SEPARATOR.join(hierarchy)
+
+# 親子関係を取得
+children = defaultdict(list)
+
+for key, row in issues.items():
+
+    parent_key = row.get(PARENT_COL, "").strip()
+
+    if parent_key:
+        children[parent_key].append(key)
+
+
+# 同じ担当者の未完了の子Issueがあるか確認
+def has_same_assignee_child(key):
+
+    parent = issues[key]
+    assignee = get_assignee(parent)
+
+    if not assignee:
+        return False
+
+    for child_key in children.get(key, []):
+
+        child = issues[child_key]
+
+        if is_completed(child):
+            continue
+
+        if get_assignee(child) == assignee:
+            return True
+
+    return False
 
 
 # 担当者別にタスクを分類
-members = {}
+members = defaultdict(list)
 
-for row in rows:
+excluded_count = 0
 
-    key = row.get(KEY_COL, "").strip()
+for key, row in issues.items():
+
+    # 完了済みIssueを除外
+    if is_completed(row):
+        continue
+
+    # 同じ担当者の子Issueがある親Issueを除外
+    if has_same_assignee_child(key):
+
+        print(
+            f"Excluded parent: {key} "
+            f"{row.get(SUMMARY_COL, '')}"
+        )
+
+        excluded_count += 1
+        continue
+
+    member = get_assignee(row) or "Unassigned"
+
+    task = [
+        "",
+        row.get(SUMMARY_COL, ""),
+        "",
+        key,
+        row.get(PARENT_COL, "").strip(),
+        row.get(DUE_COL, ""),
+        "",
+        "",
+        get_hierarchy(key),
+    ]
+
+    members[member].append(task)
+
+
+# Jiraハイパーリンク設定
+def set_jira_link(cell):
+
+    key = str(cell.value or "").strip()
 
     if not key:
-        continue
+        return
 
-    # 完了済みタスクを除外
-    status = row.get(STATUS_COL, "").strip()
+    cell.hyperlink = (
+        ROOT_URL.rstrip("/") + "/browse/" + key
+    )
 
-    if status in EXCLUDE_STATUS:
-        continue
-
-    # 担当者名取得
-    member = row.get(ASSIGNEE_COL, "").strip()
-
-    if not member:
-        member = "Unassigned"
-
-    # 出力データ作成
-    task = {
-        "Tasks order": "",
-        "Summary": row.get(SUMMARY_COL, ""),
-        "Remaining WorkLoad[days](Without Holidays)": "",
-        "key": key,
-        "Parent key": row.get(PARENT_COL, ""),
-        "Due(optional)": row.get(DUE_COL, ""),
-        "Start(auto)": "",
-        "Finish(auto)": "",
-        "Hierarchy": get_hierarchy(key),
-    }
-
-    members.setdefault(member, []).append(task)
+    cell.style = "Hyperlink"
 
 
-# 担当者別CSV出力
+# 担当者別Excel出力
 for member, tasks in members.items():
 
     # Windowsで使用できないファイル名文字を置換
     filename = re.sub(r'[<>:"/\\|?*]', "_", member)
 
-    path = out_dir / f"{filename}.csv"
+    path = out_dir / f"{filename}.xlsx"
 
-    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = SHEET_NAME
 
-        writer = csv.DictWriter(
-            f,
-            fieldnames=list(tasks[0].keys())
+    # ヘッダー
+    ws.append(HEADERS)
+
+    # タスク追加
+    for task in tasks:
+        ws.append(task)
+
+    # Jiraハイパーリンク
+    for row_num in range(2, ws.max_row + 1):
+
+        # key
+        set_jira_link(ws.cell(row_num, 4))
+
+        # Parent key
+        set_jira_link(ws.cell(row_num, 5))
+
+    # ヘッダー書式
+    for cell in ws[1]:
+
+        cell.font = Font(
+            bold=True,
+            color="FFFFFF"
         )
 
-        writer.writeheader()
-        writer.writerows(tasks)
+        cell.fill = PatternFill(
+            fill_type="solid",
+            fgColor="305496"
+        )
+
+        cell.alignment = Alignment(
+            horizontal="center",
+            vertical="center",
+            wrap_text=True
+        )
+
+    ws.row_dimensions[1].height = 45
+
+    # 列幅設定
+    widths = {
+        "A": 14,
+        "B": 55,
+        "C": 22,
+        "D": 15,
+        "E": 15,
+        "F": 18,
+        "G": 18,
+        "H": 18,
+        "I": 100,
+    }
+
+    for col, width in widths.items():
+        ws.column_dimensions[col].width = width
+
+    # ヘッダー固定
+    ws.freeze_panes = "A2"
+
+    # フィルター
+    ws.auto_filter.ref = ws.dimensions
+
+    # 保存
+    wb.save(path)
 
     print(f"{path}: {len(tasks)} tasks")
 
@@ -138,5 +288,6 @@ for member, tasks in members.items():
 print()
 print(f"Total members: {len(members)}")
 print(f"Total tasks: {sum(len(t) for t in members.values())}")
+print(f"Excluded parents: {excluded_count}")
 print("Completed.")
 ```
