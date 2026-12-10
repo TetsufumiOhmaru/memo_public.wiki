@@ -4,7 +4,7 @@ import re
 import textwrap
 from pathlib import Path
 from collections import defaultdict
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -31,6 +31,27 @@ HELP = {
     'Remaining WorkDays': 'Remaining effort excluding holidays and waiting time (e.g. 10 working days).\n\n休日・待ち時間を除いた残工数（例：実働10日）。',
     'Wait Days': 'Waiting time in calendar days (e.g. 10 days). Other tasks can proceed.\n\n休日を含む待ち日数（例：10日）。待機中は他のタスクを実施可能。',
 }
+
+
+def format_notes(path, ranges):
+    app = book = None
+    try:
+        import win32com.client
+        app = win32com.client.DispatchEx('Excel.Application')
+        app.DisplayAlerts = False
+        book = app.Workbooks.Open(str(path.resolve()))
+        for sheet, address, spans in ranges:
+            shape = book.Worksheets(sheet).Range(address).Comment.Shape
+            for start, length in spans:
+                shape.TextFrame.Characters(start, length).Font.Bold = True
+        book.Save()
+    except Exception as exc:
+        print(f'WARNING: Note formatting skipped: {exc}')
+    finally:
+        if book is not None:
+            book.Close(False)
+        if app is not None:
+            app.Quit()
 
 
 def main():
@@ -75,10 +96,39 @@ def main():
             names.append(f"{number} : {value(row, 'Summary') or '[No Summary]'}")
             key = value(row, 'Parent key')
         names.reverse()
-        return '\n'.join(('    ' * (i-1) + '└─ ' if i else '') + name
-                         for i, name in enumerate(names))
+        lines = [('    ' * (i-1) + '└─ ' if i else '') + name for i, name in enumerate(names)]
+        return lines
 
-    def note(cell, content, author, width):
+    def ancestors(key):
+        seen = {key}
+        result = []
+        while key in issues:
+            key = value(issues[key], 'Parent key')
+            if not key or key in seen:
+                break
+            seen.add(key)
+            result.append(key)
+        return result
+
+    def hierarchy(key):
+        lines = tree(key)
+        focus = len(lines)-1
+        project = key.rsplit('-', 1)[0]
+        seen = {key, *ancestors(key)}
+        def walk(parent, prefix):
+            kids = [c for c in children[parent] if c not in seen]
+            for i, c in enumerate(kids):
+                if c in seen:
+                    continue
+                seen.add(c)
+                last = i == len(kids)-1
+                number = c.rsplit('-', 1)[-1] if c.rsplit('-', 1)[0] == project else c
+                lines.append(prefix + ('└─ ' if last else '├─ ') + number + ' : ' + value(issues[c], 'Summary'))
+                walk(c, prefix + ('    ' if last else '│   '))
+        walk(key, '    ' * focus)
+        return '\n'.join(lines), focus
+
+    def note(cell, content, author, width, bold_lines=()):
         if not content:
             return
         if len(content) > 32767:
@@ -88,22 +138,28 @@ def main():
         lines = sum(max(1, len(textwrap.wrap(line, width=max(20, width // 9)))) for line in content.splitlines())
         comment.height = min(NOTE_MAX_HEIGHT, max(NOTE_MIN_HEIGHT, 22 + lines * 18))
         cell.comment = comment
+        spans = []
+        offset = 1
+        for i, line in enumerate(content.split('\n')):
+            length = len(line.encode('utf-16-le')) // 2
+            if i in bold_lines and length:
+                spans.append((offset, length))
+            offset += length + 1
+        if spans:
+            ranges.append((cell.parent.title, cell.coordinate, spans))
 
     def link(cell, key):
         if key:
             cell.hyperlink = ROOT_URL.rstrip('/') + '/browse/' + key
             cell.style = 'Hyperlink'
-            note(cell, tree(key), 'Hierarchy', HIERARCHY_NOTE_WIDTH)
+            content, focus = hierarchy(key)
+            note(cell, content, 'Hierarchy', HIERARCHY_NOTE_WIDTH, [focus])
 
     members = defaultdict(list)
     for key, row in issues.items():
         if done(row):
             continue
         assignee = value(row, 'Assignee')
-        if assignee and any(not done(issues[c]) and value(issues[c], 'Assignee') == assignee
-                            for c in children[key]):
-            print(f'Excluded parent: {key}')
-            continue
         members[assignee or 'Unassigned'].append((key, row))
 
     out = Path(OUT_DIR)
@@ -121,11 +177,41 @@ def main():
             filename = f'{base}_{i}'
             i += 1
         used.add(filename.casefold())
+        path = out / (filename + '.xlsx')
+        overrides, previous = set(), {}
+        old_date = None
+        if path.exists():
+            old = load_workbook(path, read_only=True)
+            try:
+                if 'all' in old:
+                    for selection, _, key, *_ in old['all'].iter_rows(min_row=2, values_only=True):
+                        if str(selection).strip().casefold() == 'yes' and key:
+                            overrides.add(key)
+                if 'tasks' in old:
+                    old_date = old['tasks']['C2'].value
+                    for row in old['tasks'].iter_rows(min_row=4, max_col=8, values_only=True):
+                        if row[4]:
+                            previous[row[4]] = row
+            finally:
+                old.close()
+        owned = {k for k, _ in tasks}
+        overrides &= owned
+        conflicts = {a for k in overrides for a in ancestors(k) if a in overrides}
+        forced = overrides - conflicts
+        blocked = {a for k in forced for a in ancestors(k)}
+        selected = {k for k in owned if k not in blocked and not (set(ancestors(k)) & forced)
+                    and (k in forced or not (owned & set(children[k])))} | forced
+        tasks = [(k,r) for k,r in tasks if k in selected]
+        def order(item):
+            v = previous.get(item[0], (None,))[0]
+            return (0, v) if isinstance(v, (int,float)) else (1, 0)
+        tasks.sort(key=order)
+        ranges = []
         wb = Workbook()
         ws = wb.active
         ws.title = 'tasks'
         ws['C1'] = 'As of Date'
-        ws['C2'] = now.date()
+        ws['C2'] = old_date or now.date()
         ws['C2'].number_format = 'yyyy-mm-dd'
         ws.merge_cells('E1:H1')
         ws['E1'] = 'Jira Last Sync (JST)'
@@ -139,19 +225,25 @@ def main():
             if header in HELP:
                 note(cell, HELP[header], 'Help', 550)
         for key, row in tasks:
-            due = value(row, 'Due date') or None
+            due = value(row, 'Due date') or value(row, 'Finish date(WBS)') or None
             if due:
                 try:
                     due = datetime.fromisoformat(due.replace('/', '-')).date()
                 except ValueError:
                     pass  # Preserve unrecognized source dates without guessing.
-            ws.append([None, value(row, 'Summary'), None, None, key, due, None, None])
+            prior = previous.get(key, (None,)*8)
+            ws.append([prior[0], value(row, 'Summary'), prior[2], prior[3], key, due, None, None])
             n = ws.max_row
             for cell in ws[n]:
                 if isinstance(cell.value, str):
                     cell.data_type = 's'
-            content = '[Summary]\n' + value(row, 'Summary') + '\n\n[Description]\n' + (row.get('Description') or '') + '\n\n[Hierarchy]\n' + tree(key)
-            note(ws.cell(n, 1), content, 'Task details', DESCRIPTION_NOTE_WIDTH)
+            h, focus = hierarchy(key)
+            desc = (row.get('Description') or '').replace('\r\n','\n').replace('\r','\n')
+            content = '[Summary]\n' + value(row, 'Summary') + '\n\n[Description]\n' + desc + '\n\n[Hierarchy]\n' + h
+            lines = content.split('\n')
+            hi = len(lines)-len(h.split('\n'))-1
+            note(ws.cell(n, 1), content, 'Task details', DESCRIPTION_NOTE_WIDTH,
+                 [0, 3, hi, hi+1+focus])
             link(ws.cell(n, 5), key)
             for col in (1, 3, 4, 5, 6, 7, 8):
                 ws.cell(n, col).alignment = Alignment(horizontal='center', vertical='center')
@@ -191,13 +283,54 @@ def main():
         validation('custom', 'OR(UPPER(A4)="DONE",IFERROR(AND(ISNUMBER(A4),A4=INT(A4),A4>=1,A4<=999),FALSE))', f'A4:A{last_task_row}')
         validation('decimal', '0', f'C4:D{last_task_row}', operator='greaterThanOrEqual')
         validation('date', 'DATE(1900,1,1)', 'C2', 'DATE(9999,12,31)', 'between')
+        all_ws = wb.create_sheet('all')
+        all_ws.append(['Manual Selection', 'Summary', 'key', 'Assignee', 'Status'])
+        note(all_ws['A1'], 'Yes: Manually select a task. Blank: Auto. Child tasks take precedence in case of conflict.\n\nYes：管理対象を手動指定。空欄：自動判定。親子の指定が競合した場合は子を優先。', 'Help', 550)
+        visible = owned | {a for k in owned for a in ancestors(k) if a in issues}
+        visited = set()
+        def emit(k, prefix='', branch=''):
+            if k in visited:
+                return
+            visited.add(k)
+            r = issues[k]
+            all_ws.append(['Yes' if k in overrides else None, prefix + branch + value(r,'Summary'), k, value(r,'Assignee'), value(r,'Status')])
+            n = all_ws.max_row
+            for cell in all_ws[n]:
+                if isinstance(cell.value,str): cell.data_type = 's'
+            link(all_ws.cell(n,3), k)
+            note(all_ws.cell(n,2), r.get('Description') or '', 'Description', DESCRIPTION_NOTE_WIDTH)
+            if k in selected:
+                from copy import copy
+                for cell in all_ws[n]:
+                    font = copy(cell.font); font.bold = True; cell.font = font
+            if k in conflicts:
+                all_ws.cell(n,1).fill = PatternFill('solid', fgColor='FFC7CE')
+                note(all_ws.cell(n,1), 'Child selection takes precedence.\n子タスクの指定を優先。', 'Warning', 400)
+            if k in owned:
+                dv.add(all_ws.cell(n,1))
+            kids = [c for c in children[k] if c in visible]
+            for i,c in enumerate(kids):
+                emit(c, prefix + ('    ' if branch == '└─ ' else '│   ' if branch else ''), '└─ ' if i == len(kids)-1 else '├─ ')
+        dv = DataValidation(type='list', formula1='"Yes"', allow_blank=True, showErrorMessage=True)
+        all_ws.add_data_validation(dv)
+        for k in issues:
+            if k in visible and value(issues[k],'Parent key') not in visible: emit(k)
+        for k in issues:
+            if k in visible and k not in visited: emit(k)
+        for cell in all_ws[1]:
+            cell.font = Font(bold=True, color='222222')
+            cell.fill = PatternFill('solid', fgColor='E7E7E7')
+        for col,width in zip('ABCDE',[20,75,16,25,18]): all_ws.column_dimensions[col].width = width
+        all_ws.freeze_panes = 'A2'
         path = out / (filename + '.xlsx')
         wb.save(path)
         wb.close()
+        format_notes(path, ranges)
         print(f'{path}: {len(tasks)} tasks')
     print('Completed.')
 
 
 if __name__ == '__main__':
     main()
+
 ```
