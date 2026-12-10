@@ -162,7 +162,6 @@ def main():
             cell.fill = PatternFill('solid', fgColor='E7E7E7')
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         ws.row_dimensions[3].height = 45
-        ws.row_dimensions[1].height = 24
         for col, width in zip('ABCDEFGH', [6, 55, 24, 12, 16, 18, 18, 18]):
             ws.column_dimensions[col].width = width
         thick = Side(style='thick', color='222222')
@@ -172,16 +171,17 @@ def main():
                     ws.cell(r, c).border = Border(left=thick if c == c1 else None,
                         right=thick if c == c2 else None, top=thick if r == r1 else None,
                         bottom=thick if r == r2 else None)
-        outline(1, 3, 2, 3)
-        outline(3, 1, ws.max_row, 4)
+        last_task_row = ws.max_row
+        outline(2, 3, 2, 3)
+        outline(4, 1, 7, 1)
+        outline(4, 3, 7, 3)
         ws['C1'].font = Font(bold=True)
         ws['C2'].alignment = Alignment(horizontal='center')
         ws['E1'].alignment = Alignment(horizontal='center')
         ws['E2'].alignment = Alignment(horizontal='center')
-        ws.row_dimensions[2].height = 22
         ws['C1'].alignment = Alignment(horizontal='center')
         ws.freeze_panes = 'A4'
-        ws.auto_filter.ref = f'A3:H{ws.max_row}'
+        ws.auto_filter.ref = f'A3:H{last_task_row}'
         def validation(kind, formula, target, formula2=None, operator=None):
             dv = DataValidation(type=kind, formula1=formula, formula2=formula2,
                                 operator=operator, allow_blank=True, showErrorMessage=True)
@@ -189,8 +189,8 @@ def main():
             dv.error = 'Please check the column instructions.'
             ws.add_data_validation(dv)
             dv.add(target)
-        validation('custom', 'OR(UPPER(A4)="DONE",IFERROR(AND(ISNUMBER(A4),A4=INT(A4),A4>=1,A4<=999),FALSE))', f'A4:A{ws.max_row}')
-        validation('decimal', '0', f'C4:D{ws.max_row}', operator='greaterThanOrEqual')
+        validation('custom', 'OR(UPPER(A4)="DONE",IFERROR(AND(ISNUMBER(A4),A4=INT(A4),A4>=1,A4<=999),FALSE))', f'A4:A{last_task_row}')
+        validation('decimal', '0', f'C4:D{last_task_row}', operator='greaterThanOrEqual')
         validation('date', 'DATE(1900,1,1)', 'C2', 'DATE(9999,12,31)', 'between')
         path = out / (filename + '.xlsx')
         wb.save(path)
