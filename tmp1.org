@@ -1,406 +1,134 @@
 ```
-
 import csv
 import re
 import textwrap
 from pathlib import Path
 from collections import defaultdict
-
 from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill, Alignment
 
-
 # ===== Settings =====
-
 CSV_FILE = 'Jira.csv'
 OUT_DIR = 'MemberTasks'
 ROOT_URL = 'https://your-company.atlassian.net'
-
 EXCLUDE_STATUS = {'Done', 'Closed', 'Cancelled'}
-
-DESCRIPTION_NOTE_WIDTH = 1000
-HIERARCHY_NOTE_WIDTH = 650
-
-NOTE_MIN_HEIGHT = 90
-NOTE_MAX_HEIGHT = 800
-
-# True: Adjust note positions using Windows Excel
-# False: Use default Excel note positions
-ADJUST_NOTE_POSITION = True
-
 # ====================
 
-
-HEADERS = [
-    'Tasks order',
-    'Summary',
-    'Remaining WorkLoad[days](Without Holidays)',
-    'key',
-    'Due(optional)',
-    'Start(auto)',
-    'Finish(auto)',
-]
-
-
-def adjust_note_positions(paths):
-
-    if not ADJUST_NOTE_POSITION or not paths:
-        return
-
-    import win32com.client
-
-    excel = win32com.client.DispatchEx('Excel.Application')
-    excel.Visible = False
-    excel.DisplayAlerts = False
-
-    try:
-        for path in paths:
-
-            wb = excel.Workbooks.Open(str(path.resolve()))
-
-            try:
-                ws = wb.Worksheets('tasks')
-
-                for comment in ws.Comments:
-
-                    cell = comment.Parent
-                    shape = comment.Shape
-
-                    # Align with the left edge of the cell
-                    shape.Left = cell.Left
-
-                    # Place immediately below the cell
-                    shape.Top = cell.Top + cell.Height
-
-                wb.Save()
-
-            finally:
-                wb.Close(SaveChanges=False)
-
-            print(f'Note positions adjusted: {path}')
-
-    finally:
-        excel.Quit()
+HEADERS = ['Tasks order', 'Summary', 'Remaining WorkLoad[days](Without Holidays)',
+           'key', 'Due(optional)', 'Start(auto)', 'Finish(auto)']
 
 
 def main():
-
-    # Read Jira CSV
     with open(CSV_FILE, encoding='utf-8-sig', newline='') as f:
-
         reader = csv.DictReader(f)
-
-        required = {
-            'Issue key',
-            'Parent key',
-            'Summary',
-            'Assignee',
-            'Status',
-            'Description',
-            'Due date',
-        }
-
+        required = {'Issue key', 'Parent key', 'Summary', 'Assignee', 'Status', 'Description', 'Due date'}
         missing = required - set(reader.fieldnames or [])
-
         if missing:
             raise ValueError(f'Missing CSV columns: {sorted(missing)}')
-
         issues = {}
-
         for row in reader:
-
             key = (row.get('Issue key') or '').strip()
-
             if key:
-
                 if key in issues:
                     raise ValueError(f'Duplicate issue: {key}')
-
                 issues[key] = row
-
 
     def value(row, col):
         return (row.get(col) or '').strip()
 
-
     excluded = {s.casefold() for s in EXCLUDE_STATUS}
-
-
     def done(row):
         return value(row, 'Status').casefold() in excluded
 
-
-    # Build parent-child relationships
     children = defaultdict(list)
-
     for key, row in issues.items():
         children[value(row, 'Parent key')].append(key)
 
-
-    # Get issue number without project prefix
-    def issue_number(key):
-
-        match = re.search(r'-(\d+)$', key)
-
-        if match:
-            return match.group(1)
-
-        return key
-
-
-    # Generate hierarchy tree
     def tree(key):
-
-        names = []
-        visited = set()
-
-        original_project = key.rsplit('-', 1)[0]
-
+        names, visited = [], set()
         while key:
-
             if key in visited:
                 names.append('[Circular reference]')
                 break
-
             visited.add(key)
-
-            # Keep full key if project prefix is different
-            if key.rsplit('-', 1)[0] == original_project:
-                number = issue_number(key)
-            else:
-                number = key
-
             if key not in issues:
-                names.append(f'{number} : [Unknown Parent]')
+                names.append(f'{key} : [Unknown Parent]')
                 break
-
             row = issues[key]
-
-            summary = value(row, 'Summary') or '[No Summary]'
-
-            names.append(f'{number} : {summary}')
-
+            names.append(f"{key} : {value(row, 'Summary') or '[No Summary]'}")
             key = value(row, 'Parent key')
-
         names.reverse()
+        return '\n'.join(('    ' * (i-1) + '└─ ' if i else '') + name
+                         for i, name in enumerate(names))
 
-        return '\n'.join(
-            ('    ' * (i - 1) + '└─ ' if i else '') + name
-            for i, name in enumerate(names)
-        )
-
-
-    # Create Excel note
     def note(cell, content, author, width):
-
         if not content:
             return
-
         if len(content) > 32767:
             content = content[:32730] + '\n[Truncated; see Jira]'
-
         comment = Comment(content, author)
-
         comment.width = width
-
-        lines = sum(
-            max(
-                1,
-                len(
-                    textwrap.wrap(
-                        line,
-                        width=max(20, width // 9)
-                    )
-                )
-            )
-            for line in content.splitlines()
-        )
-
-        comment.height = min(
-            NOTE_MAX_HEIGHT,
-            max(NOTE_MIN_HEIGHT, 22 + lines * 18)
-        )
-
+        lines = sum(max(1, len(textwrap.wrap(line, width=max(20, width // 9)))) for line in content.splitlines())
+        comment.height = min(800, max(90, 22 + lines * 18))
         cell.comment = comment
 
-
-    # Add Jira hyperlink and hierarchy note
     def link(cell, key):
+        if key:
+            cell.hyperlink = ROOT_URL.rstrip('/') + '/browse/' + key
+            cell.style = 'Hyperlink'
+            note(cell, tree(key), 'Hierarchy', 650)
 
-        if not key:
-            return
-
-        cell.hyperlink = ROOT_URL.rstrip('/') + '/browse/' + key
-        cell.style = 'Hyperlink'
-
-        note(
-            cell,
-            tree(key),
-            'Hierarchy',
-            HIERARCHY_NOTE_WIDTH
-        )
-
-
-    # Group tasks by assignee
     members = defaultdict(list)
-
     for key, row in issues.items():
-
-        # Exclude completed tasks
         if done(row):
             continue
-
         assignee = value(row, 'Assignee')
-
-        # Exclude parent if an active child
-        # has the same assignee
-        if assignee and any(
-            not done(issues[c])
-            and value(issues[c], 'Assignee') == assignee
-            for c in children[key]
-        ):
-
+        if assignee and any(not done(issues[c]) and value(issues[c], 'Assignee') == assignee
+                            for c in children[key]):
             print(f'Excluded parent: {key}')
             continue
-
         members[assignee or 'Unassigned'].append((key, row))
 
-
-    # Create output directory
     out = Path(OUT_DIR)
     out.mkdir(parents=True, exist_ok=True)
-
     used = set()
-    generated_paths = []
-
-
-    # Generate Excel files
     for member, tasks in members.items():
-
-        filename = re.sub(
-            r'[<>:"/\\|?*\x00-\x1f]',
-            '_',
-            member
-        ).strip(' .') or 'Member'
-
-        if re.fullmatch(
-            r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]',
-            filename,
-            re.I
-        ):
+        filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', member).strip(' .') or 'Member'
+        if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', filename, re.I):
             filename = '_' + filename
-
         base = filename
         i = 2
-
         while filename.casefold() in used:
             filename = f'{base}_{i}'
             i += 1
-
         used.add(filename.casefold())
-
-
         wb = Workbook()
-
         ws = wb.active
         ws.title = 'tasks'
-
         ws.append(HEADERS)
-
-
-        # Add tasks
         for key, row in tasks:
-
-            ws.append([
-                None,
-                value(row, 'Summary'),
-                None,
-                key,
-                value(row, 'Due date') or None,
-                None,
-                None,
-            ])
-
+            ws.append([None, value(row, 'Summary'), None, key,
+                       value(row, 'Due date') or None, None, None])
             n = ws.max_row
-
-            # Keep imported text as literal text
+            # Force imported text to remain literal, not Excel formulas.
             for cell in ws[n]:
                 if isinstance(cell.value, str):
                     cell.data_type = 's'
-
-
-            # Summary: Description note
-            note(
-                ws.cell(n, 2),
-                row.get('Description') or '',
-                'Description',
-                DESCRIPTION_NOTE_WIDTH
-            )
-
-
-            # Key: Jira link and hierarchy note
+            note(ws.cell(n, 2), row.get('Description') or '', 'Description', 650)
             link(ws.cell(n, 4), key)
-
-
-        # Header style
         for cell in ws[1]:
-
-            cell.font = Font(
-                bold=True,
-                color='FFFFFF'
-            )
-
-            cell.fill = PatternFill(
-                'solid',
-                fgColor='305496'
-            )
-
-            cell.alignment = Alignment(
-                horizontal='center',
-                vertical='center',
-                wrap_text=True
-            )
-
+            cell.font = Font(bold=True, color='FFFFFF')
+            cell.fill = PatternFill('solid', fgColor='305496')
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         ws.row_dimensions[1].height = 45
-
-
-        # Column widths
-        widths = {
-            'A': 14,
-            'B': 55,
-            'C': 24,
-            'D': 16,
-            'E': 18,
-            'F': 18,
-            'G': 18,
-        }
-
-        for col, width in widths.items():
+        for col, width in zip('ABCDEFG', [14, 55, 24, 16, 18, 18, 18]):
             ws.column_dimensions[col].width = width
-
-
-        # Freeze header
         ws.freeze_panes = 'A2'
-
-        # Enable filter
         ws.auto_filter.ref = ws.dimensions
-
-
-        # Save Excel
         path = out / (filename + '.xlsx')
-
         wb.save(path)
-        wb.close()
-
-        generated_paths.append(path)
-
         print(f'{path}: {len(tasks)} tasks')
-
-
-    # Adjust Excel note positions
-    adjust_note_positions(generated_paths)
-
     print('Completed.')
 
 
