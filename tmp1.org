@@ -13,10 +13,37 @@ CSV_FILE = 'Jira.csv'
 OUT_DIR = 'MemberTasks'
 ROOT_URL = 'https://your-company.atlassian.net'
 EXCLUDE_STATUS = {'Done', 'Closed', 'Cancelled'}
+DESCRIPTION_NOTE_WIDTH = 1000
+HIERARCHY_NOTE_WIDTH = 650
+NOTE_MIN_HEIGHT = 90
+NOTE_MAX_HEIGHT = 800
+ADJUST_NOTE_POSITION = True
 # ====================
 
 HEADERS = ['Tasks order', 'Summary', 'Remaining WorkLoad[days](Without Holidays)',
            'key', 'Due(optional)', 'Start(auto)', 'Finish(auto)']
+
+
+def adjust_note_positions(paths):
+    if not ADJUST_NOTE_POSITION or not paths:
+        return
+    import win32com.client
+    excel = win32com.client.DispatchEx('Excel.Application')
+    excel.Visible = False
+    excel.DisplayAlerts = False
+    try:
+        for path in paths:
+            wb = excel.Workbooks.Open(str(path.resolve()))
+            try:
+                for comment in wb.Worksheets('tasks').Comments:
+                    cell = comment.Parent
+                    comment.Shape.Left = cell.Left
+                    comment.Shape.Top = cell.Top + cell.Height
+                wb.Save()
+            finally:
+                wb.Close(SaveChanges=False)
+    finally:
+        excel.Quit()
 
 
 def main():
@@ -47,16 +74,18 @@ def main():
 
     def tree(key):
         names, visited = [], set()
+        project = key.rsplit('-', 1)[0]
         while key:
             if key in visited:
                 names.append('[Circular reference]')
                 break
             visited.add(key)
+            number = key.rsplit('-', 1)[-1] if key.rsplit('-', 1)[0] == project else key
             if key not in issues:
-                names.append(f'{key} : [Unknown Parent]')
+                names.append(f'{number} : [Unknown Parent]')
                 break
             row = issues[key]
-            names.append(f"{key} : {value(row, 'Summary') or '[No Summary]'}")
+            names.append(f"{number} : {value(row, 'Summary') or '[No Summary]'}")
             key = value(row, 'Parent key')
         names.reverse()
         return '\n'.join(('    ' * (i-1) + '└─ ' if i else '') + name
@@ -70,14 +99,14 @@ def main():
         comment = Comment(content, author)
         comment.width = width
         lines = sum(max(1, len(textwrap.wrap(line, width=max(20, width // 9)))) for line in content.splitlines())
-        comment.height = min(800, max(90, 22 + lines * 18))
+        comment.height = min(NOTE_MAX_HEIGHT, max(NOTE_MIN_HEIGHT, 22 + lines * 18))
         cell.comment = comment
 
     def link(cell, key):
         if key:
             cell.hyperlink = ROOT_URL.rstrip('/') + '/browse/' + key
             cell.style = 'Hyperlink'
-            note(cell, tree(key), 'Hierarchy', 650)
+            note(cell, tree(key), 'Hierarchy', HIERARCHY_NOTE_WIDTH)
 
     members = defaultdict(list)
     for key, row in issues.items():
@@ -93,6 +122,7 @@ def main():
     out = Path(OUT_DIR)
     out.mkdir(parents=True, exist_ok=True)
     used = set()
+    generated_paths = []
     for member, tasks in members.items():
         filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', member).strip(' .') or 'Member'
         if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', filename, re.I):
@@ -115,11 +145,11 @@ def main():
             for cell in ws[n]:
                 if isinstance(cell.value, str):
                     cell.data_type = 's'
-            note(ws.cell(n, 2), row.get('Description') or '', 'Description', 650)
+            note(ws.cell(n, 2), row.get('Description') or '', 'Description', DESCRIPTION_NOTE_WIDTH)
             link(ws.cell(n, 4), key)
         for cell in ws[1]:
-            cell.font = Font(bold=True, color='FFFFFF')
-            cell.fill = PatternFill('solid', fgColor='305496')
+            cell.font = Font(bold=True, color='222222')
+            cell.fill = PatternFill('solid', fgColor='E7E7E7')
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         ws.row_dimensions[1].height = 45
         for col, width in zip('ABCDEFG', [14, 55, 24, 16, 18, 18, 18]):
@@ -128,7 +158,10 @@ def main():
         ws.auto_filter.ref = ws.dimensions
         path = out / (filename + '.xlsx')
         wb.save(path)
+        wb.close()
+        generated_paths.append(path)
         print(f'{path}: {len(tasks)} tasks')
+    adjust_note_positions(generated_paths)
     print('Completed.')
 
 
