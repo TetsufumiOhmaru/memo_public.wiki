@@ -6,7 +6,9 @@ from pathlib import Path
 from collections import defaultdict
 from openpyxl import Workbook
 from openpyxl.comments import Comment
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.worksheet.datavalidation import DataValidation
+from datetime import datetime, timezone, timedelta
 
 # ===== Settings =====
 CSV_FILE = 'Jira.csv'
@@ -17,33 +19,18 @@ DESCRIPTION_NOTE_WIDTH = 1000
 HIERARCHY_NOTE_WIDTH = 650
 NOTE_MIN_HEIGHT = 90
 NOTE_MAX_HEIGHT = 800
-ADJUST_NOTE_POSITION = True
+
 # ====================
 
-HEADERS = ['Tasks order', 'Summary', 'Remaining WorkLoad[days](Without Holidays)',
+HEADERS = ['Task order', 'Summary', 'Remaining WorkDays', 'Wait Days',
            'key', 'Due(optional)', 'Start(auto)', 'Finish(auto)']
 
-
-def adjust_note_positions(paths):
-    if not ADJUST_NOTE_POSITION or not paths:
-        return
-    import win32com.client
-    excel = win32com.client.DispatchEx('Excel.Application')
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        for path in paths:
-            wb = excel.Workbooks.Open(str(path.resolve()))
-            try:
-                for comment in wb.Worksheets('tasks').Comments:
-                    cell = comment.Parent
-                    comment.Shape.Left = cell.Left
-                    comment.Shape.Top = cell.Top + cell.Height
-                wb.Save()
-            finally:
-                wb.Close(SaveChanges=False)
-    finally:
-        excel.Quit()
+HELP = {
+    'As of Date': 'Remaining workload reference date (YYYY-MM-DD).\n\n残工数の基準日（YYYY-MM-DD）。',
+    'Task order': 'Used for sorting and identifying parallel tasks. Use the same number for parallel tasks. Enter "done" when completed (reflected in Jira at the next sync).\n\n並べ替え・並行作業の判定に使用。並行作業は同じ番号を入力。完了時は「done」を入力（次回同期時にJiraに反映）。',
+    'Remaining WorkDays': 'Remaining effort excluding holidays and waiting time (e.g. 10 working days).\n\n休日・待ち時間を除いた残工数（例：実働10日）。',
+    'Wait Days': 'Waiting time in calendar days (e.g. 10 days). Other tasks can proceed.\n\n休日を含む待ち日数（例：10日）。待機中は他のタスクを実施可能。',
+}
 
 
 def main():
@@ -122,7 +109,8 @@ def main():
     out = Path(OUT_DIR)
     out.mkdir(parents=True, exist_ok=True)
     used = set()
-    generated_paths = []
+    now = datetime.now(timezone(timedelta(hours=9))).replace(tzinfo=None)
+    sync = datetime.fromtimestamp(Path(CSV_FILE).stat().st_mtime, timezone(timedelta(hours=9))).replace(tzinfo=None)
     for member, tasks in members.items():
         filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', member).strip(' .') or 'Member'
         if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', filename, re.I):
@@ -136,32 +124,78 @@ def main():
         wb = Workbook()
         ws = wb.active
         ws.title = 'tasks'
-        ws.append(HEADERS)
+        ws['C1'] = 'As of Date'
+        ws['C2'] = now.date()
+        ws['C2'].number_format = 'yyyy-mm-dd'
+        ws.merge_cells('E1:H1')
+        ws['E1'] = 'Jira Last Sync (JST)'
+        ws.merge_cells('E2:H2')
+        ws['E2'] = sync
+        ws['E2'].number_format = 'yyyy-mm-dd hh:mm'
+        note(ws['C1'], HELP['As of Date'], 'Help', 500)
+        note(ws['E1'], 'CSV file modification time (JST); not a verified Jira API sync.\nCSVファイルの更新日時（JST）。', 'Help', 500)
+        for col, header in enumerate(HEADERS, 1):
+            cell = ws.cell(3, col, header)
+            if header in HELP:
+                note(cell, HELP[header], 'Help', 550)
         for key, row in tasks:
-            ws.append([None, value(row, 'Summary'), None, key,
-                       value(row, 'Due date') or None, None, None])
+            due = value(row, 'Due date') or None
+            if due:
+                try:
+                    due = datetime.fromisoformat(due.replace('/', '-')).date()
+                except ValueError:
+                    pass  # Preserve unrecognized source dates without guessing.
+            ws.append([None, value(row, 'Summary'), None, None, key, due, None, None])
             n = ws.max_row
-            # Force imported text to remain literal, not Excel formulas.
             for cell in ws[n]:
                 if isinstance(cell.value, str):
                     cell.data_type = 's'
-            note(ws.cell(n, 2), row.get('Description') or '', 'Description', DESCRIPTION_NOTE_WIDTH)
-            link(ws.cell(n, 4), key)
-        for cell in ws[1]:
+            content = '[Summary]\n' + value(row, 'Summary') + '\n\n[Description]\n' + (row.get('Description') or '') + '\n\n[Hierarchy]\n' + tree(key)
+            note(ws.cell(n, 1), content, 'Task details', DESCRIPTION_NOTE_WIDTH)
+            link(ws.cell(n, 5), key)
+            for col in (1, 3, 4, 5, 6, 7, 8):
+                ws.cell(n, col).alignment = Alignment(horizontal='center', vertical='center')
+            for col in (6, 7, 8):
+                ws.cell(n, col).number_format = 'yyyy-mm-dd'
+        for cell in ws[3]:
             cell.font = Font(bold=True, color='222222')
             cell.fill = PatternFill('solid', fgColor='E7E7E7')
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-        ws.row_dimensions[1].height = 45
-        for col, width in zip('ABCDEFG', [14, 55, 24, 16, 18, 18, 18]):
+        ws.row_dimensions[3].height = 45
+        ws.row_dimensions[1].height = 24
+        for col, width in zip('ABCDEFGH', [6, 55, 24, 12, 16, 18, 18, 18]):
             ws.column_dimensions[col].width = width
-        ws.freeze_panes = 'A2'
-        ws.auto_filter.ref = ws.dimensions
+        thick = Side(style='thick', color='222222')
+        def outline(r1, c1, r2, c2):
+            for r in range(r1, r2 + 1):
+                for c in range(c1, c2 + 1):
+                    ws.cell(r, c).border = Border(left=thick if c == c1 else None,
+                        right=thick if c == c2 else None, top=thick if r == r1 else None,
+                        bottom=thick if r == r2 else None)
+        outline(1, 3, 2, 3)
+        outline(3, 1, ws.max_row, 4)
+        ws['C1'].font = Font(bold=True)
+        ws['C2'].alignment = Alignment(horizontal='center')
+        ws['E1'].alignment = Alignment(horizontal='center')
+        ws['E2'].alignment = Alignment(horizontal='center')
+        ws.row_dimensions[2].height = 22
+        ws['C1'].alignment = Alignment(horizontal='center')
+        ws.freeze_panes = 'A4'
+        ws.auto_filter.ref = f'A3:H{ws.max_row}'
+        def validation(kind, formula, target, formula2=None, operator=None):
+            dv = DataValidation(type=kind, formula1=formula, formula2=formula2,
+                                operator=operator, allow_blank=True, showErrorMessage=True)
+            dv.errorTitle = 'Invalid input'
+            dv.error = 'Please check the column instructions.'
+            ws.add_data_validation(dv)
+            dv.add(target)
+        validation('custom', 'OR(UPPER(A4)="DONE",IFERROR(AND(ISNUMBER(A4),A4=INT(A4),A4>=1,A4<=999),FALSE))', f'A4:A{ws.max_row}')
+        validation('decimal', '0', f'C4:D{ws.max_row}', operator='greaterThanOrEqual')
+        validation('date', 'DATE(1900,1,1)', 'C2', 'DATE(9999,12,31)', 'between')
         path = out / (filename + '.xlsx')
         wb.save(path)
         wb.close()
-        generated_paths.append(path)
         print(f'{path}: {len(tasks)} tasks')
-    adjust_note_positions(generated_paths)
     print('Completed.')
 
 
