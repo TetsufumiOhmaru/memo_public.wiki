@@ -1,5 +1,6 @@
 ```
 import csv
+from time import perf_counter
 import re
 import textwrap
 from pathlib import Path
@@ -33,15 +34,17 @@ HELP = {
 }
 
 
-def format_notes(path, ranges):
-    app = book = None
+def format_notes(app, path, ranges):
+    if app is None or not ranges:
+        return
+    book = None
     try:
-        import win32com.client
-        app = win32com.client.DispatchEx('Excel.Application')
-        app.DisplayAlerts = False
         book = app.Workbooks.Open(str(path.resolve()))
+        sheets = {}
         for sheet, address, spans in ranges:
-            shape = book.Worksheets(sheet).Range(address).Comment.Shape
+            if sheet not in sheets:
+                sheets[sheet] = book.Worksheets(sheet)
+            shape = sheets[sheet].Range(address).Comment.Shape
             for start, length in spans:
                 shape.TextFrame.Characters(start, length).Font.Bold = True
         book.Save()
@@ -50,8 +53,6 @@ def format_notes(path, ranges):
     finally:
         if book is not None:
             book.Close(False)
-        if app is not None:
-            app.Quit()
 
 
 def main():
@@ -148,12 +149,13 @@ def main():
         if spans:
             ranges.append((cell.parent.title, cell.coordinate, spans))
 
-    def link(cell, key):
+    def link(cell, key, include_hierarchy=True):
         if key:
             cell.hyperlink = ROOT_URL.rstrip('/') + '/browse/' + key
             cell.style = 'Hyperlink'
-            content, focus = hierarchy(key)
-            note(cell, content, 'Hierarchy', HIERARCHY_NOTE_WIDTH, [focus])
+            if include_hierarchy:
+                content, focus = hierarchy(key)
+                note(cell, content, 'Hierarchy', HIERARCHY_NOTE_WIDTH, [focus])
 
     members = defaultdict(list)
     for key, row in issues.items():
@@ -167,7 +169,9 @@ def main():
     used = set()
     now = datetime.now(timezone(timedelta(hours=9))).replace(tzinfo=None)
     sync = datetime.fromtimestamp(Path(CSV_FILE).stat().st_mtime, timezone(timedelta(hours=9))).replace(tzinfo=None)
+    pending = []
     for member, tasks in members.items():
+        started = perf_counter()
         filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', member).strip(' .') or 'Member'
         if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', filename, re.I):
             filename = '_' + filename
@@ -184,7 +188,11 @@ def main():
             old = load_workbook(path, read_only=True)
             try:
                 if 'all' in old:
-                    for selection, _, key, *_ in old['all'].iter_rows(min_row=2, values_only=True):
+                    rows = old['all'].iter_rows(values_only=True)
+                    headers = next(rows, ())
+                    si, ki = headers.index('Manual Selection'), headers.index('key')
+                    for row in rows:
+                        selection, key = row[si], row[ki]
                         if str(selection).strip().casefold() == 'yes' and key:
                             overrides.add(key)
                 if 'tasks' in old:
@@ -232,7 +240,7 @@ def main():
                 except ValueError:
                     pass  # Preserve unrecognized source dates without guessing.
             prior = previous.get(key, (None,)*8)
-            ws.append([prior[0], value(row, 'Summary'), prior[2], prior[3], key, due, None, None])
+            ws.append([prior[0], key.rsplit('-', 1)[-1] + ' : ' + value(row, 'Summary'), prior[2], prior[3], key, due, None, None])
             n = ws.max_row
             for cell in ws[n]:
                 if isinstance(cell.value, str):
@@ -284,7 +292,7 @@ def main():
         validation('decimal', '0', f'C4:D{last_task_row}', operator='greaterThanOrEqual')
         validation('date', 'DATE(1900,1,1)', 'C2', 'DATE(9999,12,31)', 'between')
         all_ws = wb.create_sheet('all')
-        all_ws.append(['Manual Selection', 'Summary', 'key', 'Assignee', 'Status'])
+        all_ws.append(['Manual Selection', 'Now', 'Summary', 'key', 'Assignee', 'Status'])
         note(all_ws['A1'], 'Yes: Manually select a task. Blank: Auto. Child tasks take precedence in case of conflict.\n\nYes：管理対象を手動指定。空欄：自動判定。親子の指定が競合した場合は子を優先。', 'Help', 550)
         visible = owned | {a for k in owned for a in ancestors(k) if a in issues}
         visited = set()
@@ -293,12 +301,12 @@ def main():
                 return
             visited.add(k)
             r = issues[k]
-            all_ws.append(['Yes' if k in overrides else None, prefix + branch + value(r,'Summary'), k, value(r,'Assignee'), value(r,'Status')])
+            all_ws.append(['Yes' if k in overrides else None, 'Yes' if k in selected else None, prefix + branch + k.rsplit('-', 1)[-1] + ' : ' + value(r,'Summary'), k, value(r,'Assignee'), value(r,'Status')])
             n = all_ws.max_row
             for cell in all_ws[n]:
                 if isinstance(cell.value,str): cell.data_type = 's'
-            link(all_ws.cell(n,3), k)
-            note(all_ws.cell(n,2), r.get('Description') or '', 'Description', DESCRIPTION_NOTE_WIDTH)
+            link(all_ws.cell(n,4), k, include_hierarchy=False)
+            note(all_ws.cell(n,3), r.get('Description') or '', 'Description', DESCRIPTION_NOTE_WIDTH)
             if k in selected:
                 from copy import copy
                 for cell in all_ws[n]:
@@ -320,13 +328,39 @@ def main():
         for cell in all_ws[1]:
             cell.font = Font(bold=True, color='222222')
             cell.fill = PatternFill('solid', fgColor='E7E7E7')
-        for col,width in zip('ABCDE',[20,75,16,25,18]): all_ws.column_dimensions[col].width = width
+        for cell in all_ws[1]:
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        all_ws.row_dimensions[1].height = 32
+        for col,width in zip('ABCDEF',[10,5,75,16,25,18]): all_ws.column_dimensions[col].width = width
+        for row in all_ws.iter_rows(min_row=2, max_col=2):
+            for cell in row:
+                cell.alignment = Alignment(horizontal='center', vertical='center')
+        note(all_ws['B1'], 'Currently included in tasks.\n現在の管理対象。', 'Help', 350)
         all_ws.freeze_panes = 'A2'
         path = out / (filename + '.xlsx')
         wb.save(path)
         wb.close()
-        format_notes(path, ranges)
-        print(f'{path}: {len(tasks)} tasks')
+        pending.append((path, ranges))
+        print(f'{path}: {len(tasks)} tasks; generation {perf_counter()-started:.2f}s', flush=True)
+    app = None
+    try:
+        if pending:
+            started = perf_counter()
+            import win32com.client
+            app = win32com.client.DispatchEx('Excel.Application')
+            app.DisplayAlerts = False
+            app.ScreenUpdating = False
+            app.EnableEvents = False
+            print(f'Excel startup: {perf_counter()-started:.2f}s', flush=True)
+            for path, ranges in pending:
+                started = perf_counter()
+                format_notes(app, path, ranges)
+                print(f'{path}: note formatting {perf_counter()-started:.2f}s ({len(ranges)} notes)', flush=True)
+    except Exception as exc:
+        print(f'WARNING: Excel formatting skipped: {exc}')
+    finally:
+        if app is not None:
+            app.Quit()
     print('Completed.')
 
 
