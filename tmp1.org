@@ -6,6 +6,7 @@ import textwrap
 from pathlib import Path
 from collections import defaultdict
 from openpyxl import Workbook, load_workbook
+from openpyxl.workbook.properties import CalcProperties
 from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -24,7 +25,7 @@ NOTE_MAX_HEIGHT = 800
 # ====================
 
 HEADERS = ['Task order', 'Summary', 'Remaining WorkDays', 'Wait Days',
-           'key', 'Due(optional)', 'Start(auto)', 'Finish(auto)']
+           'key', 'all', 'Due(optional)', 'Start(auto)', 'Finish(auto)']
 
 HELP = {
     'As of Date': 'Remaining workload reference date (YYYY-MM-DD).\n\n残工数の基準日（YYYY-MM-DD）。',
@@ -47,6 +48,7 @@ def format_notes(app, path, ranges):
             shape = sheets[sheet].Range(address).Comment.Shape
             for start, length in spans:
                 shape.TextFrame.Characters(start, length).Font.Bold = True
+        app.CalculateFull()
         book.Save()
     except Exception as exc:
         print(f'WARNING: Note formatting skipped: {exc}')
@@ -195,9 +197,10 @@ def main():
                         selection, key = row[si], row[ki]
                         if str(selection).strip().casefold() == 'yes' and key:
                             overrides.add(key)
-                if 'tasks' in old:
-                    old_date = old['tasks']['C2'].value
-                    for row in old['tasks'].iter_rows(min_row=4, max_col=8, values_only=True):
+                old_sheet = 'task' if 'task' in old else 'tasks'
+                if old_sheet in old:
+                    old_date = old[old_sheet]['C2'].value
+                    for row in old[old_sheet].iter_rows(min_row=4, max_col=8, values_only=True):
                         if row[4]:
                             previous[row[4]] = row
             finally:
@@ -216,14 +219,15 @@ def main():
         tasks.sort(key=order)
         ranges = []
         wb = Workbook()
+        wb.calculation = CalcProperties(calcMode="auto", fullCalcOnLoad=True, forceFullCalc=True)
         ws = wb.active
-        ws.title = 'tasks'
+        ws.title = 'task'
         ws['C1'] = 'As of Date'
         ws['C2'] = old_date or now.date()
         ws['C2'].number_format = 'yyyy-mm-dd'
-        ws.merge_cells('E1:H1')
+        ws.merge_cells('E1:I1')
         ws['E1'] = 'Jira Last Sync (JST)'
-        ws.merge_cells('E2:H2')
+        ws.merge_cells('E2:I2')
         ws['E2'] = sync
         ws['E2'].number_format = 'yyyy-mm-dd hh:mm'
         note(ws['C1'], HELP['As of Date'], 'Help', 500)
@@ -240,7 +244,7 @@ def main():
                 except ValueError:
                     pass  # Preserve unrecognized source dates without guessing.
             prior = previous.get(key, (None,)*8)
-            ws.append([prior[0], key.rsplit('-', 1)[-1] + ' : ' + value(row, 'Summary'), prior[2], prior[3], key, due, None, None])
+            ws.append([prior[0], key.rsplit('-', 1)[-1] + ' : ' + value(row, 'Summary'), prior[2], prior[3], key, None, due, None, None])
             n = ws.max_row
             for cell in ws[n]:
                 if isinstance(cell.value, str):
@@ -253,16 +257,16 @@ def main():
             note(ws.cell(n, 1), content, 'Task details', DESCRIPTION_NOTE_WIDTH,
                  [0, 3, hi, hi+1+focus])
             link(ws.cell(n, 5), key)
-            for col in (1, 3, 4, 5, 6, 7, 8):
+            for col in (1, 3, 4, 5, 6, 7, 8, 9):
                 ws.cell(n, col).alignment = Alignment(horizontal='center', vertical='center')
-            for col in (6, 7, 8):
+            for col in (7, 8, 9):
                 ws.cell(n, col).number_format = 'yyyy-mm-dd'
         for cell in ws[3]:
             cell.font = Font(bold=True, color='222222')
             cell.fill = PatternFill('solid', fgColor='E7E7E7')
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         ws.row_dimensions[3].height = 45
-        for col, width in zip('ABCDEFGH', [6, 55, 24, 12, 16, 18, 18, 18]):
+        for col, width in zip('ABCDEFGHI', [6, 55, 24, 12, 16, 5, 18, 18, 18]):
             ws.column_dimensions[col].width = width
         thick = Side(style='thick', color='222222')
         def outline(r1, c1, r2, c2):
@@ -280,7 +284,7 @@ def main():
         ws['E2'].alignment = Alignment(horizontal='center')
         ws['C1'].alignment = Alignment(horizontal='center')
         ws.freeze_panes = 'A4'
-        ws.auto_filter.ref = f'A3:H{last_task_row}'
+        ws.auto_filter.ref = f'A3:I{last_task_row}'
         def validation(kind, formula, target, formula2=None, operator=None):
             dv = DataValidation(type=kind, formula1=formula, formula2=formula2,
                                 operator=operator, allow_blank=True, showErrorMessage=True)
@@ -292,7 +296,7 @@ def main():
         validation('decimal', '0', f'C4:D{last_task_row}', operator='greaterThanOrEqual')
         validation('date', 'DATE(1900,1,1)', 'C2', 'DATE(9999,12,31)', 'between')
         all_ws = wb.create_sheet('all')
-        all_ws.append(['Manual Selection', 'Now', 'Summary', 'key', 'Assignee', 'Status'])
+        all_ws.append(['Manual Selection', 'Now', 'Summary', 'key', 'task', 'Assignee', 'Status'])
         note(all_ws['A1'], 'Yes: Manually select a task. Blank: Auto. Child tasks take precedence in case of conflict.\n\nYes：管理対象を手動指定。空欄：自動判定。親子の指定が競合した場合は子を優先。', 'Help', 550)
         visible = owned | {a for k in owned for a in ancestors(k) if a in issues}
         visited = set()
@@ -301,7 +305,7 @@ def main():
                 return
             visited.add(k)
             r = issues[k]
-            all_ws.append(['Yes' if k in overrides else None, 'Yes' if k in selected else None, prefix + branch + k.rsplit('-', 1)[-1] + ' : ' + value(r,'Summary'), k, value(r,'Assignee'), value(r,'Status')])
+            all_ws.append(['Yes' if k in overrides else None, 'Yes' if k in selected else None, prefix + branch + k.rsplit('-', 1)[-1] + ' : ' + value(r,'Summary'), k, None, value(r,'Assignee'), value(r,'Status')])
             n = all_ws.max_row
             for cell in all_ws[n]:
                 if isinstance(cell.value,str): cell.data_type = 's'
@@ -331,12 +335,26 @@ def main():
         for cell in all_ws[1]:
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         all_ws.row_dimensions[1].height = 32
-        for col,width in zip('ABCDEF',[10,5,75,16,25,18]): all_ws.column_dimensions[col].width = width
+        for col,width in zip('ABCDEFG',[10,5,75,16,5,25,18]): all_ws.column_dimensions[col].width = width
         for row in all_ws.iter_rows(min_row=2, max_col=2):
             for cell in row:
                 cell.alignment = Alignment(horizontal='center', vertical='center')
-        note(all_ws['B1'], 'Currently included in tasks.\n現在の管理対象。', 'Help', 350)
+        note(all_ws['B1'], 'Currently included in task.\n現在の管理対象。', 'Help', 350)
         all_ws.freeze_panes = 'A2'
+        # Dynamic internal links resolve the key at click/recalculation time.
+        # ROW() + INDEX avoids fixed source row references after sorting.
+        def sheet_link(cell, target, target_key_col, source_key_col, target_summary_col):
+            source = f'INDEX(${source_key_col}:${source_key_col},ROW())'
+            match = f'MATCH({source},\'{target}\'!${target_key_col}:${target_key_col},0)'
+            cell.value = f'=HYPERLINK("#\'{target}\'!{target_summary_col}"&{match},"{target}")'
+            cell.style = 'Hyperlink'
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+        for n in range(4, last_task_row + 1):
+            sheet_link(ws.cell(n, 6), 'all', 'D', 'E', 'C')
+        for n in range(2, all_ws.max_row + 1):
+            if all_ws.cell(n, 2).value == 'Yes':
+                sheet_link(all_ws.cell(n, 5), 'task', 'E', 'D', 'B')
+                all_ws.cell(n, 5).font = Font(bold=True, color='0563C1', underline='single')
         path = out / (filename + '.xlsx')
         wb.save(path)
         wb.close()
