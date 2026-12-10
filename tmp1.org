@@ -173,8 +173,7 @@ def main():
                         bottom=thick if r == r2 else None)
         last_task_row = ws.max_row
         outline(2, 3, 2, 3)
-        outline(4, 1, 7, 1)
-        outline(4, 3, 7, 3)
+        outline(4, 1, 7, 3)
         ws['C1'].font = Font(bold=True)
         ws['C2'].alignment = Alignment(horizontal='center')
         ws['E1'].alignment = Alignment(horizontal='center')
