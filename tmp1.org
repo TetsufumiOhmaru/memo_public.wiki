@@ -664,6 +664,12 @@ button, select {
     opacity: 0.38;
 }
 
+.keyboard-link-active {
+    outline: 2px solid #ff8c00 !important;
+    outline-offset: -3px;
+    background: #fff0ca !important;
+}
+
 .selected-grid-row {
     background: #fff3bf !important;
 }
@@ -1138,6 +1144,7 @@ let scaleMode = defaultSettings.scaleMode || "month";
 let viewMode = defaultSettings.viewMode || "both";
 let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
+let selectedLinkCol = "summary";
 let currentTodayX = null;
 
 let visibleColumns = defaultSettings.visibleColumns || {
@@ -1663,6 +1670,7 @@ function getDisplayedGridRows() {
 }
 
 function selectIssue(id, scrollIntoView=false) {
+    if (selectedId !== id) selectedLinkCol = "summary";
     selectedId = id;
 
     gridApi.forEachNode(node => {
@@ -1676,6 +1684,7 @@ function selectIssue(id, scrollIntoView=false) {
 
     gridApi.redrawRows();
     drawTimeline(getDisplayedGridRows());
+    scheduleKeyboardLinkHighlight();
 }
 
 const linkColumnDefs = linkColumns.map(col => ({
@@ -1801,6 +1810,7 @@ const gridOptions = {
     onModelUpdated: () => {
         drawTimeline(getDisplayedGridRows());
         syncVerticalScrollSetup();
+        scheduleKeyboardLinkHighlight();
     },
 
     animateRows: false
@@ -2507,7 +2517,85 @@ function saveSettings() {
     });
 });
 
+// Keyboard navigation: Story rows (N/P) and links in the selected row (F/B).
+function displayedStoryIds() {
+    return getDisplayedGridRows()
+        .filter(r => r.type === "Story")
+        .map(r => r.id);
+}
+
+function keyboardRowMove(delta) {
+    const ids = displayedStoryIds();
+    if (!ids.length) return;
+    const index = ids.indexOf(selectedId);
+    const next = index < 0 ? (delta > 0 ? 0 : ids.length - 1)
+        : (index + delta + ids.length) % ids.length;
+    selectIssue(ids[next], true);
+}
+
+function rowLinkColumns() {
+    if (!selectedId || !byId[selectedId]) return [];
+    const row = byId[selectedId];
+    const cols = ["summary"]; // Issue key opens Jira.
+    // Follow the actual column order and visibility in the grid.
+    gridApi.getAllDisplayedColumns().forEach(col => {
+        const id = col.getColId();
+        if (id.startsWith("link::")) {
+            const name = id.slice(6);
+            if (row.externalLinks && row.externalLinks[name]) cols.push(id);
+        }
+    });
+    // Issue is always the leftmost link in the current layout.
+    return cols;
+}
+
+function keyboardLinkMove(delta) {
+    const cols = rowLinkColumns();
+    if (!cols.length) return;
+    let index = cols.indexOf(selectedLinkCol);
+    if (index < 0) index = delta > 0 ? -1 : 0;
+    selectedLinkCol = cols[(index + delta + cols.length) % cols.length];
+    gridApi.ensureColumnVisible(selectedLinkCol);
+    scheduleKeyboardLinkHighlight();
+}
+
+function openKeyboardLink() {
+    if (!selectedId || !byId[selectedId]) return;
+    const row = byId[selectedId];
+    const name = selectedLinkCol.startsWith("link::") ? selectedLinkCol.slice(6) : null;
+    const url = name ? (row.externalLinks || {})[name] : row.url;
+    if (url && /^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function scheduleKeyboardLinkHighlight() {
+    requestAnimationFrame(() => {
+        document.querySelectorAll("#grid .keyboard-link-active")
+            .forEach(el => el.classList.remove("keyboard-link-active"));
+        if (!selectedId) return;
+        const node = gridApi.getRowNode(selectedId);
+        if (!node || node.rowIndex == null) return;
+        const colId = selectedLinkCol;
+        document.querySelectorAll('#grid .ag-row[row-index="' + node.rowIndex + '"] .ag-cell')
+            .forEach(cell => {
+                if (cell.getAttribute("col-id") === colId) cell.classList.add("keyboard-link-active");
+            });
+    });
+}
+
 document.addEventListener("keydown", ev => {
+    if (ev.ctrlKey && ev.altKey && !ev.metaKey && !ev.isComposing) {
+        const key = ev.key.toLowerCase();
+        if (["n", "p", "f", "b", "arrowdown", "arrowup", "arrowright", "arrowleft", "enter"].includes(key)) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (key === "n" || key === "arrowdown") keyboardRowMove(1);
+            else if (key === "p" || key === "arrowup") keyboardRowMove(-1);
+            else if (key === "f" || key === "arrowright") keyboardLinkMove(1);
+            else if (key === "b" || key === "arrowleft") keyboardLinkMove(-1);
+            else openKeyboardLink();
+            return;
+        }
+    }
     // '/' focuses Story search unless the user is already typing in a control.
     if (ev.key === "/" && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
         !ev.isComposing &&
