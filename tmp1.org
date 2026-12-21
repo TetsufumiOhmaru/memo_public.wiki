@@ -135,6 +135,31 @@ def make_external_ms_name(name):
     return EXTERNAL_MS_PREFIX + s
 
 
+def normalize_ms_date(value):
+    """Keep partial milestone dates (YYYY-XX-XX / XXXX-XX-XX) as written."""
+    raw = str(value or "").strip().upper()
+    if re.fullmatch(r"(?:\d{4}|XXXX)-(?:\d{2}|XX)-(?:\d{2}|XX)", raw):
+        if "X" in raw:
+            return raw
+    return normalize_date(value)
+
+
+def is_complete_ms_date(value):
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(value or "")))
+
+
+def ordered_open_ms(milestones):
+    eligible = [ms for ms in milestones
+                if ms.get("status", "").lower() == "open"
+                and ms.get("date")
+                and not str(ms.get("name", "")).startswith(EXTERNAL_MS_PREFIX)]
+    # An unknown date cannot be compared chronologically. In that case,
+    # treat the top-to-bottom order in the [MS] block as chronological.
+    if any(not is_complete_ms_date(ms["date"]) for ms in eligible):
+        return eligible
+    return sorted(eligible, key=lambda ms: ms["date"])
+
+
 def parse_ms_block(description):
     text = str(description or "")
     m = re.search(r"\[MS\](.*?)\[/MS\]", text, flags=re.S | re.I)
@@ -172,7 +197,7 @@ def parse_ms_block(description):
             continue
 
         name = parts[0]
-        ms_date = normalize_date(parts[1])
+        ms_date = normalize_ms_date(parts[1])
         status = parts[2] if len(parts) >= 3 else "open"
 
         if not name or not ms_date:
@@ -265,17 +290,10 @@ def load_external_links(path):
 
 
 def compute_next_milestone(milestones):
-    open_ms = [
-        ms
-        for ms in milestones
-        if ms.get("status", "").lower() != "done"
-        and ms.get("date")
-        and not str(ms.get("name", "")).startswith(EXTERNAL_MS_PREFIX)
-    ]
-    if not open_ms:
+    ordered = ordered_open_ms(milestones)
+    if not ordered:
         return "", ""
-    open_ms.sort(key=lambda x: x["date"])
-    return open_ms[0]["name"], open_ms[0]["date"]
+    return ordered[0]["name"], ordered[0]["date"]
 
 
 csv_path = Path(CSV_FILE)
@@ -370,8 +388,8 @@ for _, r in df.iterrows():
 
     next_ms_name, next_ms_date = compute_next_milestone(ms_info["milestones"])
 
-    ms_dates = [ms["date"] for ms in ms_info["milestones"] if ms.get("date")]
-    sub_dates = [ms["date"] for ms in ms_info["subMilestones"] if ms.get("date")]
+    ms_dates = [ms["date"] for ms in ms_info["milestones"] if is_complete_ms_date(ms.get("date"))]
+    sub_dates = [ms["date"] for ms in ms_info["subMilestones"] if is_complete_ms_date(ms.get("date"))]
     all_ms_dates = ms_dates + sub_dates
 
     ms_start = min(all_ms_dates) if all_ms_dates else ""
@@ -1064,6 +1082,7 @@ button, select {
 
     <button onclick="clearFilter()">Clear</button>
     <button onclick="toggleColumnsMenu()">Cols</button>
+    <button onclick="openShortcutsModal()" title="Keyboard shortcuts">Keys</button>
 
     <select id="issueSortSelect" onchange="changeIssueSort()">
         <option value="date">Sort: date</option>
@@ -1111,6 +1130,23 @@ button, select {
 <div id="main">
     <div id="grid" class="ag-theme-quartz"></div>
     <div id="gantt_area"><div id="gantt"></div></div>
+</div>
+
+<div id="shortcutsBackdrop" onclick="closeShortcutsModal()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:1100;">
+    <div onclick="event.stopPropagation()" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:white;border-radius:8px;padding:18px 24px;min-width:360px;box-shadow:0 8px 32px #0004;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:20px"><b>Keyboard shortcuts</b><button onclick="closeShortcutsModal()">Close</button></div>
+        <table style="margin-top:12px;border-spacing:8px 7px">
+            <tr><td><kbd>/</kbd></td><td>Focus Story search</td></tr>
+            <tr><td><kbd>Ctrl+Alt+N</kbd> / <kbd>↓</kbd></td><td>Next Story</td></tr>
+            <tr><td><kbd>Ctrl+Alt+P</kbd> / <kbd>↑</kbd></td><td>Previous Story</td></tr>
+            <tr><td><kbd>Ctrl+Alt+F</kbd> / <kbd>→</kbd></td><td>Next link</td></tr>
+            <tr><td><kbd>Ctrl+Alt+B</kbd> / <kbd>←</kbd></td><td>Previous link</td></tr>
+            <tr><td><kbd>Ctrl+Alt+Enter</kbd></td><td>Open selected link</td></tr>
+            <tr><td><kbd>Ctrl+Alt+;</kbd></td><td>Selected issue description</td></tr>
+            <tr><td><kbd>Esc</kbd></td><td>Close popup</td></tr>
+        </table>
+        <div style="font-size:11px;color:#666">Arrow keys also require Ctrl+Alt.</div>
+    </div>
 </div>
 
 <div id="descModalBackdrop" onclick="closeDescriptionModal()">
@@ -1279,7 +1315,7 @@ function dayWidth() {
 }
 
 function parseDate(s) {
-    if (!s) return null;
+    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
     const d = new Date(s + "T00:00:00");
     if (isNaN(d.getTime())) return null;
     return d;
@@ -1287,39 +1323,31 @@ function parseDate(s) {
 
 function effectiveNextMilestone(row) {
     const list = [];
-
     (row.milestones || []).forEach(ms => {
-        if (isExternalMsName(ms.name)) return;
-
-        if (ms.status !== "done" && ms.date) {
+        if (!isExternalMsName(ms.name) && ms.status === "open" && ms.date)
             list.push({name: ms.name, date: ms.date, type: "MS"});
-        }
     });
-
     if (msSub) {
         (row.subMilestones || []).forEach(sub => {
-            if (isExternalMsName(sub.name)) return;
-
-            if (sub.status !== "done" && sub.date) {
+            if (!isExternalMsName(sub.name) && sub.status === "open" && sub.date)
                 list.push({name: sub.name, date: sub.date, type: "subMS"});
-            }
         });
     }
-
-    if (list.length === 0) return null;
-
-    list.sort((a, b) => a.date.localeCompare(b.date));
+    if (!list.length) return null;
+    // If any date is undecided, use the order written in the MS block.
+    // Otherwise preserve chronological sorting by actual dates.
+    if (list.every(ms => /^\d{4}-\d{2}-\d{2}$/.test(ms.date)))
+        list.sort((a, b) => a.date.localeCompare(b.date));
     return list[0];
 }
 
 function calcDay2Nms(row) {
     const ms = effectiveNextMilestone(row);
     if (!ms || !ms.date) return "";
-
+    if (ms.date.includes("X")) return "XX";
     const today = new Date();
     const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const d = parseDate(ms.date);
-
     if (!d) return "";
     return daysBetween(t, d);
 }
@@ -1506,7 +1534,7 @@ function sortFlatTreeRows(rows, mode) {
 
         if (mode === "day2nms") {
             const n = calcDay2Nms(r);
-            if (n === "" || n === null || n === undefined) return 999999;
+            if (n === "" || n === "XX" || n === null || n === undefined) return 999999;
             return Number(n);
         }
 
@@ -1574,6 +1602,13 @@ function typeBadgeClass(type) {
     return "badge";
 }
 
+function openShortcutsModal() {
+    document.querySelector("#shortcutsBackdrop").style.display = "block";
+}
+function closeShortcutsModal() {
+    document.querySelector("#shortcutsBackdrop").style.display = "none";
+}
+
 function openDescriptionModal(id) {
     const r = byId[id];
     if (!r) return;
@@ -1611,6 +1646,7 @@ function day2nmsRenderer(params) {
     if (n === "" || n === null || n === undefined) return "";
 
     let cls = "";
+    if (n === "XX") return "XX";
     if (n < 0) cls = "day2nms-overdue";
     else if (n <= 10) cls = "day2nms-soon";
 
@@ -2585,13 +2621,14 @@ function scheduleKeyboardLinkHighlight() {
 document.addEventListener("keydown", ev => {
     if (ev.ctrlKey && ev.altKey && !ev.metaKey && !ev.isComposing) {
         const key = ev.key.toLowerCase();
-        if (["n", "p", "f", "b", "arrowdown", "arrowup", "arrowright", "arrowleft", "enter"].includes(key)) {
+        if (["n", "p", "f", "b", "arrowdown", "arrowup", "arrowright", "arrowleft", "enter", ";"].includes(key)) {
             ev.preventDefault();
             ev.stopPropagation();
             if (key === "n" || key === "arrowdown") keyboardRowMove(1);
             else if (key === "p" || key === "arrowup") keyboardRowMove(-1);
             else if (key === "f" || key === "arrowright") keyboardLinkMove(1);
             else if (key === "b" || key === "arrowleft") keyboardLinkMove(-1);
+            else if (key === ";") { if (selectedId) openDescriptionModal(selectedId); }
             else openKeyboardLink();
             return;
         }
@@ -2608,6 +2645,7 @@ document.addEventListener("keydown", ev => {
     }
     if (ev.key === "Escape") {
         closeDescriptionModal();
+        closeShortcutsModal();
         document.querySelector("#columnsMenu").style.display = "none";
     }
 });
