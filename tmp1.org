@@ -1137,15 +1137,15 @@ button, select {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:20px"><b>Keyboard shortcuts</b><button onclick="closeShortcutsModal()">Close</button></div>
         <table style="margin-top:12px;border-spacing:8px 7px">
             <tr><td><kbd>/</kbd></td><td>Focus Story search</td></tr>
-            <tr><td><kbd>Ctrl+Alt+N</kbd> / <kbd>↓</kbd></td><td>Next Story</td></tr>
-            <tr><td><kbd>Ctrl+Alt+P</kbd> / <kbd>↑</kbd></td><td>Previous Story</td></tr>
-            <tr><td><kbd>Ctrl+Alt+F</kbd> / <kbd>→</kbd></td><td>Next link</td></tr>
-            <tr><td><kbd>Ctrl+Alt+B</kbd> / <kbd>←</kbd></td><td>Previous link</td></tr>
+            <tr><td><kbd>Ctrl+Alt+N</kbd> / <kbd>Ctrl+Alt+↓</kbd></td><td>Next Story</td></tr>
+            <tr><td><kbd>Ctrl+Alt+P</kbd> / <kbd>Ctrl+Alt+↑</kbd></td><td>Previous Story</td></tr>
+            <tr><td><kbd>Ctrl+Alt+F</kbd> / <kbd>Ctrl+Alt+→</kbd></td><td>Next link</td></tr>
+            <tr><td><kbd>Ctrl+Alt+B</kbd> / <kbd>Ctrl+Alt+←</kbd></td><td>Previous link</td></tr>
             <tr><td><kbd>Ctrl+Alt+Enter</kbd></td><td>Open selected link</td></tr>
             <tr><td><kbd>Ctrl+Alt+;</kbd></td><td>Selected issue description</td></tr>
             <tr><td><kbd>Esc</kbd></td><td>Close popup</td></tr>
         </table>
-        <div style="font-size:11px;color:#666">Arrow keys also require Ctrl+Alt.</div>
+        <div style="font-size:11px;color:#666">After clicking the table: arrow keys navigate and Enter opens the selected link. / focuses search and exits table mode. Links reuse one browser tab/window.</div>
     </div>
 </div>
 
@@ -1181,6 +1181,8 @@ let viewMode = defaultSettings.viewMode || "both";
 let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
 let selectedLinkCol = "summary";
+let tableKeyboardMode = false; // Enabled after interacting with the issue table.
+let reusableLinkWindow = null;
 let currentTodayX = null;
 
 let visibleColumns = defaultSettings.visibleColumns || {
@@ -1830,7 +1832,10 @@ const gridOptions = {
     },
 
     onRowClicked: event => {
-        if (event.data) selectIssue(event.data.id, false);
+        if (event.data) {
+            tableKeyboardMode = true;
+            selectIssue(event.data.id, false);
+        }
     },
 
     onFilterChanged: () => {
@@ -2018,8 +2023,19 @@ function formatLabel(d) {
     return fmtYear(d);
 }
 
+function openReusableLink(url) {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    // Reuse the same browser tab/window (including one moved into split view).
+    // A named target also works after the viewer is reloaded.
+    reusableLinkWindow = window.open(url, "jiraViewerSelectedLink");
+    if (reusableLinkWindow) {
+        try { reusableLinkWindow.opener = null; } catch (_) {}
+        reusableLinkWindow.focus();
+    }
+}
+
 function openJira(url) {
-    window.open(url, "_blank");
+    openReusableLink(url);
 }
 
 function scrollGanttToToday() {
@@ -2600,7 +2616,7 @@ function openKeyboardLink() {
     const row = byId[selectedId];
     const name = selectedLinkCol.startsWith("link::") ? selectedLinkCol.slice(6) : null;
     const url = name ? (row.externalLinks || {})[name] : row.url;
-    if (url && /^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+    openReusableLink(url);
 }
 
 function scheduleKeyboardLinkHighlight() {
@@ -2618,7 +2634,33 @@ function scheduleKeyboardLinkHighlight() {
     });
 }
 
+// Clicking the grid activates unmodified navigation; typing in a control disables it.
+document.querySelector("#grid").addEventListener("pointerdown", () => {
+    tableKeyboardMode = true;
+});
+document.addEventListener("focusin", ev => {
+    if (ev.target.closest && ev.target.closest("input, textarea, select, [contenteditable]")) {
+        tableKeyboardMode = false;
+    }
+});
+
 document.addEventListener("keydown", ev => {
+    const typing = ev.target.closest && ev.target.closest("input, textarea, select, [contenteditable]");
+    const popupOpen = document.querySelector("#descModalBackdrop").style.display === "block" ||
+        document.querySelector("#shortcutsBackdrop").style.display === "block";
+    if (tableKeyboardMode && !typing && !popupOpen && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing) {
+        const key = ev.key.toLowerCase();
+        if (["arrowdown", "arrowup", "arrowright", "arrowleft", "enter"].includes(key)) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (key === "arrowdown") keyboardRowMove(1);
+            else if (key === "arrowup") keyboardRowMove(-1);
+            else if (key === "arrowright") keyboardLinkMove(1);
+            else if (key === "arrowleft") keyboardLinkMove(-1);
+            else openKeyboardLink();
+            return;
+        }
+    }
     if (ev.ctrlKey && ev.altKey && !ev.metaKey && !ev.isComposing) {
         const key = ev.key.toLowerCase();
         if (["n", "p", "f", "b", "arrowdown", "arrowup", "arrowright", "arrowleft", "enter", ";"].includes(key)) {
@@ -2643,6 +2685,7 @@ document.addEventListener("keydown", ev => {
         !(ev.target.closest && ev.target.closest("input, textarea, select, [contenteditable]"))) {
         ev.preventDefault();
         const storyInput = document.querySelector("#storyFilterText");
+        tableKeyboardMode = false;
         storyInput.focus();
         storyInput.select();
         return;
