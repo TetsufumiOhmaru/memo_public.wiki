@@ -1182,7 +1182,10 @@ let issueSortMode = defaultSettings.issueSortMode || "date";
 let selectedId = null;
 let selectedLinkCol = "summary";
 let tableKeyboardMode = false; // Enabled after interacting with the issue table.
+let suppressNativeEnterKeyup = false; // Avoid the focused anchor opening a second tab.
 let reusableLinkWindow = null;
+const AUTO_HIDE_GANTT_BELOW = 900; // Narrow Edge split-view pane: table only.
+let effectiveViewMode = null;
 let currentTodayX = null;
 
 let visibleColumns = defaultSettings.visibleColumns || {
@@ -2036,6 +2039,8 @@ function openReusableLink(url) {
         } catch (_) { reusableLinkWindow = null; }
     }
     // Keep the opener relationship so this reference remains reusable.
+    // A named browsing context is reused where the browser permits it.
+    // Edge split-view itself cannot be addressed reliably by page JavaScript.
     reusableLinkWindow = window.open(url, "jiraViewerSelectedLink");
     if (reusableLinkWindow) reusableLinkWindow.focus();
 }
@@ -2473,15 +2478,23 @@ function changeScale() {
 
 function changeViewMode() {
     viewMode = document.querySelector("#viewModeSelect").value;
+    applyResponsiveViewMode(true);
+}
 
+function applyResponsiveViewMode(force=false) {
+    // Edge does not expose split-view state. Use this page's viewport width.
+    // Respect explicitly selected Table / Gantt; auto-hide only in Both mode.
+    const nextMode = (viewMode === "both" && window.innerWidth < AUTO_HIDE_GANTT_BELOW)
+        ? "table" : viewMode;
+    if (!force && effectiveViewMode === nextMode) return;
+    effectiveViewMode = nextMode;
     const grid = document.querySelector("#grid");
     const ganttArea = document.querySelector("#gantt_area");
-
-    if (viewMode === "table") {
+    if (nextMode === "table") {
         grid.style.display = "block";
         grid.style.width = "100%";
         ganttArea.style.display = "none";
-    } else if (viewMode === "gantt") {
+    } else if (nextMode === "gantt") {
         grid.style.display = "none";
         ganttArea.style.display = "block";
         ganttArea.style.width = "100%";
@@ -2491,15 +2504,18 @@ function changeViewMode() {
         ganttArea.style.display = "block";
         ganttArea.style.width = "52%";
     }
-
     setTimeout(() => {
+        if (!gridApi) return;
         gridApi.sizeColumnsToFit();
         gridApi.resetRowHeights();
         gridApi.refreshCells({force: true});
-        drawTimeline(getDisplayedGridRows());
-        scrollGanttToToday();
+        if (nextMode !== "table") {
+            drawTimeline(getDisplayedGridRows());
+            scrollGanttToToday();
+        }
     }, 0);
 }
+window.addEventListener("resize", () => applyResponsiveViewMode());
 
 function changeIssueSort() {
     issueSortMode = document.querySelector("#issueSortSelect").value;
@@ -2664,7 +2680,12 @@ document.addEventListener("keydown", ev => {
             else if (key === "arrowup") keyboardRowMove(-1);
             else if (key === "arrowright") keyboardLinkMove(1);
             else if (key === "arrowleft") keyboardLinkMove(-1);
-            else openKeyboardLink();
+            else {
+                // Prevent a focused <a> from receiving the native Enter activation.
+                suppressNativeEnterKeyup = true;
+                if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+                openKeyboardLink();
+            }
             return;
         }
     }
@@ -2704,6 +2725,21 @@ document.addEventListener("keydown", ev => {
     }
 }, true);
 
+// Native Enter activation of a focused anchor can fire after keydown.
+document.addEventListener("click", ev => {
+    if (suppressNativeEnterKeyup && ev.detail === 0 && ev.target.closest && ev.target.closest("a")) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+    }
+}, true);
+document.addEventListener("keyup", ev => {
+    if (ev.key === "Enter" && suppressNativeEnterKeyup) {
+        suppressNativeEnterKeyup = false;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+    }
+}, true);
+
 setTimeout(() => {
     initColumnMenu();
     applyColumnVisibility();
@@ -2728,6 +2764,5 @@ html = (
 
 Path(OUT_FILE).write_text(html, encoding="utf-8")
 print(f"created: {OUT_FILE}")
-webbrowser.open(Path(OUT_FILE).resolve().as_uri())
-
+#webbrowser.open(Path(OUT_FILE).resolve().as_uri())
 ```
