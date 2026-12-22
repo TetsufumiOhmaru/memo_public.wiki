@@ -2482,9 +2482,9 @@ function changeViewMode() {
 }
 
 function applyResponsiveViewMode(force=false) {
-    // Edge does not expose split-view state. Use this page's viewport width.
+    // Edge does not expose split-view state. Use viewport width or aspect ratio.
     // Respect explicitly selected Table / Gantt; auto-hide only in Both mode.
-    const nextMode = (viewMode === "both" && window.innerWidth < AUTO_HIDE_GANTT_BELOW)
+    const nextMode = (viewMode === "both" && (window.innerWidth < AUTO_HIDE_GANTT_BELOW || window.innerWidth / Math.max(window.innerHeight, 1) < 1.2))
         ? "table" : viewMode;
     if (!force && effectiveViewMode === nextMode) return;
     effectiveViewMode = nextMode;
