@@ -1835,6 +1835,7 @@ const gridOptions = {
         if (event.data) {
             tableKeyboardMode = true;
             selectIssue(event.data.id, false);
+            // Grid can restore focus to a cell; keep navigation mode active.
         }
     },
 
@@ -2025,13 +2026,18 @@ function formatLabel(d) {
 
 function openReusableLink(url) {
     if (!url || !/^https?:\/\//i.test(url)) return;
-    // Reuse the same browser tab/window (including one moved into split view).
-    // A named target also works after the viewer is reloaded.
-    reusableLinkWindow = window.open(url, "jiraViewerSelectedLink");
-    if (reusableLinkWindow) {
-        try { reusableLinkWindow.opener = null; } catch (_) {}
-        reusableLinkWindow.focus();
+    // First navigate the existing window directly. Edge split-view tabs may
+    // otherwise create another tab even when window.open uses the same name.
+    if (reusableLinkWindow && !reusableLinkWindow.closed) {
+        try {
+            reusableLinkWindow.location.replace(url);
+            reusableLinkWindow.focus();
+            return;
+        } catch (_) { reusableLinkWindow = null; }
     }
+    // Keep the opener relationship so this reference remains reusable.
+    reusableLinkWindow = window.open(url, "jiraViewerSelectedLink");
+    if (reusableLinkWindow) reusableLinkWindow.focus();
 }
 
 function openJira(url) {
@@ -2644,6 +2650,7 @@ document.addEventListener("focusin", ev => {
     }
 });
 
+// Capture before AG Grid's keyboard handlers consume arrow keys / Enter.
 document.addEventListener("keydown", ev => {
     const typing = ev.target.closest && ev.target.closest("input, textarea, select, [contenteditable]");
     const popupOpen = document.querySelector("#descModalBackdrop").style.display === "block" ||
@@ -2695,7 +2702,7 @@ document.addEventListener("keydown", ev => {
         closeShortcutsModal();
         document.querySelector("#columnsMenu").style.display = "none";
     }
-});
+}, true);
 
 setTimeout(() => {
     initColumnMenu();
